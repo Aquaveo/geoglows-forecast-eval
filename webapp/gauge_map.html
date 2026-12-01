@@ -241,6 +241,10 @@ const LAYERS = [
   cats:[{v:"discharge",c:CAT[0],l:"Discharge only"},
         {v:"water_level",c:CAT[1],l:"Water level only"},
         {v:"both",c:CAT[2],l:"Both"}],
+  // Bottom first. Water level goes under everything: it is the one category
+  // that can never verify a forecast, so where it overlaps a gauge that can,
+  // the gauge that can is the one worth seeing.
+  draw:["water_level","discharge","both"],
   nullLabel:"Neither (no series)",
   note:"Only a discharge gauge can verify a forecast. A water-level gauge is on the map because it is a real station, not because it can be scored."},
 
@@ -520,14 +524,9 @@ function draw(){
   // Ramped layers: extremes last, so the worst gauges are never buried under
   // the best, which would flatter the model exactly where it matters.
   //
-  // Categorical layers: a category colour sits in no ramp, so rank() scored
-  // every one of them the same and the order fell out of whichever category
-  // the lowest gid happened to carry. On `measures` that drew 29,556 "both"
-  // gauges over the top of everything else. Commonest first so it lands at the
-  // BOTTOM, rarest last on top -- a category of 2,861 is otherwise invisible
-  // beside one of 47,816.
+  // Categorical layers: see catOrder().
   const order = layer.kind === "cat"
-    ? [...buckets.keys()].sort((a,b) => buckets.get(b).length - buckets.get(a).length)
+    ? catOrder(buckets)
     : [...buckets.keys()].sort((a,b) => rank(a) - rank(b));
   const r1 = r0 + 0.4;
   for (const c of order){
@@ -547,6 +546,35 @@ function draw(){
     ctx.beginPath(); ctx.arc(x, y, r1 + 3.5, 0, 6.2832); ctx.stroke();
   }
 }
+/* Bottom-to-top draw order for a categorical layer.
+ *
+ * A category colour sits in no ramp, so rank() scores every one of them the
+ * same and the order would otherwise fall out of whichever category the lowest
+ * gid happened to carry -- on `measures` that drew "both" over everything else
+ * for no reason at all.
+ *
+ * `draw` on the layer names the order explicitly, bottom first. Use it when
+ * the useful order is about what the categories MEAN rather than how many
+ * there are: a water-level gauge cannot verify a forecast, so it belongs
+ * underneath the gauges that can, however few of them there are.
+ *
+ * Without `draw`, commonest first so it lands at the bottom and the rarest
+ * category is not buried -- a category of 2,861 is invisible under one of
+ * 47,816.
+ */
+function catOrder(buckets){
+  const keys = [...buckets.keys()];
+  const byCount = (a, b) => buckets.get(b).length - buckets.get(a).length;
+  if (!layer.draw) return keys.sort(byCount);
+  const colourOf = v => (layer.cats.find(c => c.v === v) || {}).c;
+  const placed = layer.draw.map(colourOf);
+  const at = c => {
+    const i = placed.indexOf(c);
+    return i < 0 ? placed.length : i;        // anything unnamed goes on top
+  };
+  return keys.sort((a, b) => at(a) - at(b) || byCount(a, b));
+}
+
 function rank(c){
   const d = DIVERGING.indexOf(c);
   if (d >= 0) return Math.abs(d - (DIVERGING.length-1)/2);   // extremes last
