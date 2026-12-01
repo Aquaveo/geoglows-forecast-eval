@@ -174,6 +174,14 @@ td.num{font-variant-numeric:tabular-nums}
     <label for="level">Return period</label>
     <select id="level"></select>
   </div>
+  <div class="ctl" id="thrCtl" hidden>
+    <label for="thr">Skill threshold</label>
+    <select id="thr">
+      <option value="0">CRPSS &gt; 0 — beats climatology</option>
+      <option value="0.2">CRPSS &gt; 0.2</option>
+      <option value="0.5">CRPSS &gt; 0.5 — GloFAS's cut</option>
+    </select>
+  </div>
   <div class="ctl">
     <label>Show</label>
     <div class="chips">
@@ -316,6 +324,18 @@ const LAYERS = [
   lo:0, hi:2, mid:1, dec:2, scored:1, noisy:1,
   note:"Mean forecast ÷ mean observed over the run's days. One is right; red is too low, blue too high, and the centre is 1 rather than 0. A ratio of means over 15 days is well defined — unlike a correlation or a variance ratio over the same 15 days, which is why those are not mapped."},
 
+ // GloFAS's headline map layer, rebuilt on this data. Theirs is the longest
+ // lead at which CRPSS stays above 0.5. Two things make the number different
+ // here, and the note says so on the page: GloFAS scores against its OWN
+ // reanalysis -- which removes hydrological model error by construction and is
+ // why they can use a cut as high as 0.5 -- while this scores against the
+ // gauge, in flood windows only. At their 0.5 cut only 17.8% of gauges reach
+ // any lead at all, so the threshold is a control rather than a constant.
+ {k:"skill_horizon", g:"Forecast", n:"Skill horizon (GloFAS-style)", kind:"seq",
+  pal:SEQ_BLUE, axis:"thr", lo:0, hi:14, dec:0, unit:" d", scored:1,
+  derive:"skillHorizon",
+  note:"The longest lead day at which CRPSS still clears the threshold — the same construction GloFAS puts on its map. Dark is a forecast that stays useful further out. A gauge that never clears it draws as a hollow ring, which is not the same as no skill: CRPSS has to fall below ZERO for that."},
+
  {k:"crpss_by_lead", g:"Forecast", n:"CRPSS by lead day", kind:"div", axis:"lead",
   lo:-1, hi:1, mid:0, dec:2, scored:1,
   note:"Continuous ranked probability skill against the gauge's own seasonal climatology. Blue beats climatology, red loses to it. Zero is the break-even line."},
@@ -360,7 +380,7 @@ const LAYERS = [
 /* ---------------------------------------------------------------- app state */
 let D = null;                      // the payload
 let layer = LAYERS.find(l => l.recommended) || LAYERS[0];
-let lead = 3, levelIdx = 0;
+let lead = 3, levelIdx = 0, skillThr = 0;
 let view = {x:0, y:0, s:1};        // pan in degrees, s = zoom
 let filt = {assigned:true, scored:false, discharge:false, minev:0};
 let picked = null, scoredOf = null;
@@ -392,6 +412,20 @@ function coversOf(i){
   const v = D.cols.covers_archive[i];
   return v === null || v === undefined ? null : (v ? "yes" : "no");
 }
+/* GloFAS's headline: the longest lead whose CRPSS still clears the threshold.
+   Computed here rather than in the parquet so the threshold can move without a
+   re-score -- the per-lead array is already in the payload. */
+function skillHorizonOf(i){
+  const s = scoredOf[i];
+  if (s === undefined) return null;
+  const a = D.score.crpss_by_lead[s];
+  if (!a) return null;
+  let best = null;
+  for (let L = 0; L < a.length; L++)
+    if (a[L] !== null && a[L] !== undefined && a[L] > skillThr) best = L;
+  return best;                       // null = never clears it at any lead
+}
+
 function recencyOf(i){
   const d = D.cols.days_since_last[i];
   return d === null || d === undefined ? null : d / 365.25;
@@ -404,6 +438,7 @@ function valueAt(i){
   if (L.derive === "grade")   return gradeOf(i);
   if (L.derive === "covers")  return coversOf(i);
   if (L.derive === "recency") return recencyOf(i);
+  if (L.derive === "skillHorizon") return skillHorizonOf(i);
   if (L.scored){
     const s = scoredOf[i];
     if (s === undefined) return null;
@@ -603,6 +638,7 @@ function renderLegend(){
   let title = L.n;
   if (L.axis === "lead")  title += ` — lead day ${lead}`;
   if (L.axis === "level") title += ` — RP${D.meta.rp_levels[levelIdx]}`;
+  if (L.axis === "thr")   title += ` — CRPSS > ${skillThr}`;
 
   let body = "";
   if (L.kind === "cat"){
@@ -884,6 +920,7 @@ function onLayer(){
           || LAYERS[0];
   $("leadCtl").hidden  = layer.axis !== "lead";
   $("levelCtl").hidden = layer.axis !== "level";
+  $("thrCtl").hidden   = layer.axis !== "thr";
   draw(); renderLegend();
   if ($("summary").classList.contains("on")) renderSummary();
 }
@@ -919,6 +956,7 @@ $("layer").onchange = onLayer;
 $("lead").oninput = e => { lead = +e.target.value;
   $("leadOut").textContent = "day " + lead; draw(); renderLegend(); };
 $("level").onchange = e => { levelIdx = +e.target.value; draw(); renderLegend(); };
+$("thr").onchange = e => { skillThr = +e.target.value; draw(); renderLegend(); };
 $("minev").oninput = e => { filt.minev = +e.target.value;
   $("minevOut").textContent = filt.minev ? "≥ " + filt.minev : "any";
   draw(); renderLegend(); };
