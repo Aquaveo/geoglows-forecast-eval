@@ -1,0 +1,13 @@
+{
+  "name": "geoglows-forecast-eval",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Scoring half of the gauge-derived forecast evaluation. Python drives it; see README.md.",
+  "scripts": {
+    "bundle": "rolldown score.ts --format esm --file .gauge-eval/score.mjs"
+  },
+  "devDependencies": {
+    "rolldown": "1.0.2"
+  }
+}

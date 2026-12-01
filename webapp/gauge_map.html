@@ -1,0 +1,972 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RFS gauge map</title>
+<style>
+/* Light only. The sibling app made that a decision rather than a gap, and a
+   half-built dark mode is worse than none: the diverging ramp below is
+   validated against a light surface and would have to be re-stepped, not
+   flipped, to be honest on a dark one. */
+:root{
+  color-scheme: light;
+  --bg:#f6f9fb; --panel:#fff; --panel-2:#eef1f6;
+  --ink:#1d1d24; --ink-2:#445a80; --ink-3:#7b88a1;
+  --rule:#dbe1ec; --rule-2:#c3ccdc;
+  --brand:#243754; --brand-ink:#fff; --accent:#008b7b;
+  --land:#eef1f6; --water:#e1e8f2;
+  --shadow:0 1px 2px rgba(36,55,84,.06), 0 8px 24px rgba(36,55,84,.08);
+  /* categorical: the first three validated slots. A map puts every category
+     on screen at once, so the all-pairs floor applies and three is the cap. */
+  --cat-1:#2a78d6; --cat-2:#eb6834; --cat-3:#1baf7a;
+  /* status, for the rights layer only, always with a written label beside it */
+  --ok:#0ca30c; --warn:#fab219; --bad:#d03b3b;
+  --null:#cfd5de;
+  font-synthesis-weight:none;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0; background:var(--bg); color:var(--ink);
+  font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  display:flex; flex-direction:column; overflow:hidden;
+}
+.mast{
+  display:flex; align-items:baseline; gap:14px; padding:10px 16px;
+  background:var(--brand); color:var(--brand-ink); flex:0 0 auto;
+}
+.mast h1{font-size:15px; font-weight:650; margin:0; letter-spacing:.2px}
+.mast .sub{font-size:12px; opacity:.8}
+.mast .spacer{flex:1}
+.tabs{display:flex; gap:4px}
+.tabs button{
+  font:inherit; font-size:12px; padding:4px 12px; cursor:pointer; color:inherit;
+  background:rgba(255,255,255,.1); border:1px solid rgba(255,255,255,.2);
+  border-radius:999px;
+}
+.tabs button[aria-pressed="true"]{background:var(--brand-ink); color:var(--brand); font-weight:600}
+
+.bar{
+  display:flex; flex-wrap:wrap; gap:14px; align-items:flex-end;
+  padding:10px 16px; background:var(--panel); border-bottom:1px solid var(--rule);
+  flex:0 0 auto;
+}
+.ctl{display:flex; flex-direction:column; gap:3px}
+/* .ctl sets display:flex, which outranks the [hidden] UA rule --
+   without this the lead and level pickers show on every layer. */
+[hidden]{display:none !important}
+.ctl label{font-size:11px; color:var(--ink-3); letter-spacing:.3px; text-transform:uppercase}
+.ctl select,.ctl input[type=range]{font:inherit; font-size:13px}
+.ctl select{
+  padding:4px 8px; border:1px solid var(--rule-2); border-radius:6px;
+  background:var(--panel); color:var(--ink); max-width:330px;
+}
+.chips{display:flex; gap:4px; flex-wrap:wrap}
+.chip{
+  font:inherit; font-size:12px; padding:3px 9px; cursor:pointer;
+  border:1px solid var(--rule-2); border-radius:999px;
+  background:var(--panel); color:var(--ink-2);
+}
+.chip[aria-pressed="true"]{background:var(--brand); color:var(--brand-ink); border-color:var(--brand)}
+.rdout{font-variant-numeric:tabular-nums; color:var(--ink-2); font-size:12px; min-width:62px}
+
+.stage{flex:1; display:flex; min-height:0}
+.mapwrap{position:relative; flex:1; min-width:0}
+canvas#map{display:block; width:100%; height:100%; cursor:crosshair}
+.zoom{position:absolute; left:12px; top:12px; display:flex; flex-direction:column; gap:4px}
+.zoom button{
+  width:28px; height:28px; font:inherit; font-size:15px; cursor:pointer;
+  background:var(--panel); border:1px solid var(--rule-2); border-radius:6px;
+  color:var(--ink-2); box-shadow:var(--shadow);
+}
+.legend{
+  position:absolute; left:12px; bottom:12px; background:var(--panel);
+  border:1px solid var(--rule); border-radius:8px; padding:10px 12px;
+  box-shadow:var(--shadow); max-width:330px;
+}
+.legend .lgtitle{font-size:12px; font-weight:650; margin-bottom:6px}
+.legend .lgnote{font-size:11px; color:var(--ink-3); margin-top:7px; line-height:1.45}
+.legend .lgticks{display:flex; justify-content:space-between; font-size:11px;
+  color:var(--ink-3); font-variant-numeric:tabular-nums; margin-top:3px}
+.swatches{display:flex; flex-direction:column; gap:4px}
+.sw{display:flex; align-items:center; gap:7px; font-size:12px}
+.sw i{width:11px; height:11px; border-radius:3px; flex:0 0 auto; display:block}
+.sw i.ring{background:transparent; border:1.5px solid var(--null); border-radius:50%}
+.sw b{font-weight:500; color:var(--ink-2)}
+.sw em{font-style:normal; color:var(--ink-3); font-variant-numeric:tabular-nums}
+#tip{
+  position:absolute; pointer-events:none; background:var(--panel);
+  border:1px solid var(--rule-2); border-radius:6px; padding:6px 9px;
+  font-size:12px; box-shadow:var(--shadow); display:none; max-width:260px;
+  font-variant-numeric:tabular-nums;
+}
+.rail{
+  width:360px; flex:0 0 auto; background:var(--panel); overflow-y:auto;
+  border-left:1px solid var(--rule); padding:14px 16px;
+}
+.rail h2{font-size:14px; margin:0 0 2px}
+.rail .st{font-size:12px; color:var(--ink-3); margin-bottom:12px}
+.rail section{margin-bottom:16px}
+.rail h3{
+  font-size:11px; text-transform:uppercase; letter-spacing:.4px;
+  color:var(--ink-3); margin:0 0 6px; font-weight:650;
+}
+.kv{display:grid; grid-template-columns:1fr auto; gap:2px 10px; font-size:13px}
+.kv dt{color:var(--ink-2)}
+.kv dd{margin:0; font-variant-numeric:tabular-nums; text-align:right}
+.hint{font-size:11px; color:var(--ink-3); line-height:1.45; margin-top:6px}
+.empty{color:var(--ink-3); font-size:13px; line-height:1.5}
+.spark{width:100%; height:104px; display:block}
+.sparkcap{font-size:11px; color:var(--ink-3); margin-top:3px; line-height:1.45}
+.summary{flex:1; overflow-y:auto; padding:18px 22px; display:none}
+.summary.on{display:block}
+.stage.off{display:none}
+.card{
+  background:var(--panel); border:1px solid var(--rule); border-radius:10px;
+  padding:16px 18px; margin-bottom:16px; box-shadow:var(--shadow);
+}
+.card h3{margin:0 0 3px; font-size:14px}
+.card .cap{font-size:12px; color:var(--ink-3); margin:0 0 12px; line-height:1.5}
+table{border-collapse:collapse; width:100%; font-size:13px}
+th,td{text-align:right; padding:4px 8px; border-bottom:1px solid var(--rule)}
+th:first-child,td:first-child{text-align:left}
+th{font-size:11px; text-transform:uppercase; letter-spacing:.3px; color:var(--ink-3); font-weight:650}
+td.num{font-variant-numeric:tabular-nums}
+.barcell{display:flex; align-items:center; gap:7px; justify-content:flex-end}
+.barcell i{height:9px; border-radius:2px; display:block; background:var(--cat-1)}
+.loading{padding:40px; text-align:center; color:var(--ink-3)}
+.warnbox{
+  background:#fff8e6; border:1px solid #f0dca8; border-radius:8px;
+  padding:9px 12px; font-size:12px; color:#6b5415; line-height:1.5; margin-bottom:12px;
+}
+</style>
+</head>
+<body>
+
+<div class="mast">
+  <h1>RFS gauge map</h1>
+  <span class="sub" id="sub">loading…</span>
+  <span class="spacer"></span>
+  <div class="tabs">
+    <button id="tabMap" aria-pressed="true">Map</button>
+    <button id="tabSum" aria-pressed="false">Summary</button>
+  </div>
+</div>
+
+<div class="bar">
+  <div class="ctl">
+    <label for="group">Layer group</label>
+    <select id="group"></select>
+  </div>
+  <div class="ctl">
+    <label for="layer">Layer</label>
+    <select id="layer"></select>
+  </div>
+  <div class="ctl" id="leadCtl" hidden>
+    <label for="lead">Lead day</label>
+    <div style="display:flex;align-items:center;gap:7px">
+      <input type="range" id="lead" min="0" max="14" step="1" value="3">
+      <span class="rdout" id="leadOut">day 3</span>
+    </div>
+  </div>
+  <div class="ctl" id="levelCtl" hidden>
+    <label for="level">Return period</label>
+    <select id="level"></select>
+  </div>
+  <div class="ctl">
+    <label>Show</label>
+    <div class="chips">
+      <button class="chip" id="fAssigned" aria-pressed="true">Assigned only</button>
+      <button class="chip" id="fScored" aria-pressed="false">Scored only</button>
+      <button class="chip" id="fDiscg" aria-pressed="false">Has discharge</button>
+      <button class="chip" id="reset">Reset</button>
+    </div>
+  </div>
+  <div class="ctl">
+    <label for="minev">Min events</label>
+    <div style="display:flex;align-items:center;gap:7px">
+      <input type="range" id="minev" min="0" max="10" step="1" value="0">
+      <span class="rdout" id="minevOut">any</span>
+    </div>
+  </div>
+</div>
+
+<div class="stage" id="stage">
+  <div class="mapwrap">
+    <canvas id="map"></canvas>
+    <div class="zoom">
+      <button id="zin" title="Zoom in">+</button>
+      <button id="zout" title="Zoom out">&minus;</button>
+      <button id="zfit" title="Fit" style="font-size:11px">fit</button>
+    </div>
+    <div class="legend" id="legend"></div>
+    <div id="tip"></div>
+  </div>
+  <aside class="rail" id="rail">
+    <p class="empty">Click a gauge to see what is known about it.</p>
+  </aside>
+</div>
+
+<div class="summary" id="summary"></div>
+
+<script>
+(() => {
+"use strict";
+
+/* ------------------------------------------------------------------ palette */
+/* Diverging: the ramp the sibling retrospective app already uses and already
+   measured -- both arms monotonic in lightness and mirrored within 0.024
+   relative luminance, with the palest step of each arm dropped so the two
+   steps flanking the midpoint stay distinguishable (dE 15.0 protan). Reused
+   rather than re-derived so the two maps read as one family. */
+const DIVERGING = ["#661a1a","#8f2424","#b52f2f","#d03b3b","#dd625b","#ea8a84",
+                   "#f0efec",
+                   "#6da7ec","#3987e5","#2a78d6","#256abf","#184f95","#0d366b"];
+/* Sequential: one hue, light -> dark. Never a rainbow. */
+const SEQ_BLUE = ["#cde2fb","#b7d3f6","#9ec5f4","#86b6ef","#6da7ec","#5598e7",
+                  "#3987e5","#2a78d6","#256abf","#1c5cab","#184f95","#104281","#0d366b"];
+const SEQ_WARM = ["#fbe3d8","#f6ccb8","#f0b398","#ea9a79","#e4815b","#dd6840",
+                  "#d4512b","#c23f22","#aa331c","#8f2424","#77201e","#5f1a19","#4a1514"];
+const CAT = ["#2a78d6","#eb6834","#1baf7a"];
+const STATUS = {ok:"#0ca30c", warn:"#fab219", bad:"#d03b3b"};
+const NULLC = "#cfd5de";
+
+/* ------------------------------------------------------------------- layers */
+/* Every layer carries `note`: one sentence on how to read a mark. The two
+   maps this replaces both lost readers to a legend with no such line. */
+const LAYERS = [
+ /* ---- what is known about the gauge itself. Covers all 94,409. ---------- */
+ {k:"measures", g:"Gauge", n:"What the gauge measures", kind:"cat",
+  cats:[{v:"discharge",c:CAT[0],l:"Discharge only"},
+        {v:"water_level",c:CAT[1],l:"Water level only"},
+        {v:"both",c:CAT[2],l:"Both"}],
+  nullLabel:"Neither (no series)",
+  note:"Only a discharge gauge can verify a forecast. A water-level gauge is on the map because it is a real station, not because it can be scored."},
+
+ {k:"rights", g:"Gauge", n:"What you may do with the data", kind:"cat",
+  derive:"rights",
+  cats:[{v:"open",c:STATUS.ok,l:"Open — use and redistribute"},
+        {v:"cond",c:STATUS.warn,l:"Conditions apply"},
+        {v:"closed",c:STATUS.bad,l:"Restricted — no redistribution"}],
+  nullLabel:"Unknown",
+  note:"Folded from the provider licence text, which is the authority — the rail shows it verbatim. Three colours because a map cannot carry six categories legibly."},
+
+ {k:"completeness", g:"Gauge", n:"Record completeness", kind:"seq", pal:SEQ_BLUE,
+  lo:0, hi:1, pct:1, dec:2,
+  note:"Share of the days between a gauge's first and last reading that actually carry one. Dark is a complete record; pale is a record full of holes."},
+
+ {k:"span_years", g:"Gauge", n:"Length of record", kind:"seq", pal:SEQ_BLUE,
+  lo:0, hi:80, dec:0, unit:" yr",
+  note:"First reading to last, in years — not how much of it is present. Read it beside completeness."},
+
+ {k:"yrs_since_last", g:"Gauge", n:"How recent the last reading is", kind:"seq",
+  pal:SEQ_WARM, lo:0, hi:30, dec:1, unit:" yr", derive:"recency",
+  note:"Years since the gauge last reported. Dark red is a long-dead station; pale is reporting now. A gauge that stopped before 2024-07-01 can never verify a forecast."},
+
+ {k:"covers_archive", g:"Gauge", n:"Reaches the forecast archive", kind:"cat",
+  derive:"covers",
+  cats:[{v:"yes",c:CAT[0],l:"Still reporting into the archive window"},
+        {v:"no",c:CAT[1],l:"Record ends before it"}],
+  nullLabel:"No dates",
+  note:"The forecast archive starts 2024-07-01. This is the ceiling on what could ever be verified — far more gauges than have actually been scored."},
+
+ {k:"river_status", g:"Gauge", n:"Assignment to a river reach", kind:"cat",
+  cats:[{v:"assigned",c:CAT[0],l:"Assigned to a reach"},
+        {v:"review",c:CAT[1],l:"Needs review"},
+        {v:"unassigned",c:CAT[2],l:"Unassigned"}],
+  nullLabel:"Duplicate of another gauge",
+  note:"Only an assigned gauge has a model reach to compare against. Duplicates are drawn hollow and are filtered out by default."},
+
+ {k:"grade", g:"Gauge", n:"Quality of the reach match", kind:"cat", derive:"grade",
+  cats:[{v:"high",c:CAT[0],l:"High"},{v:"medium",c:CAT[1],l:"Medium"},
+        {v:"other",c:CAT[2],l:"Weaker evidence"}],
+  nullLabel:"No match",
+  note:"How confidently the gauge was tied to a reach. Carried, never used as a filter: measured KGE beta inverts against grade, so a floor would cut the wrong gauges."},
+
+ {k:"fit_nyears", g:"Gauge", n:"Annual maxima behind the flood fit", kind:"seq",
+  pal:SEQ_BLUE, lo:0, hi:60, dec:0, unit:" yr",
+  note:"Years of annual maxima in the Gumbel fit that sets this gauge's return periods. Under 20 the gauge is Tier B and its RP50 and RP100 are extrapolation."},
+
+ {k:"n_events_found", g:"Gauge", n:"Floods on record since 2024-07-01", kind:"seq",
+  pal:SEQ_BLUE, lo:0, hi:8, dec:0,
+  note:"Excursions above the gauge's own 2-year level inside the archive window — what the gauge says happened, before any question of the forecast."},
+
+ /* ---- the forecast. Only 10,611 gauges carry any of this. --------------- */
+ {k:"d_kge", g:"Forecast", n:"KGE′: forecast minus its own control", kind:"div",
+  lo:-1, hi:1, mid:0, dec:2, scored:1, recommended:1,
+  note:"Blue: the forecast beats the same model driven by reanalysis on the same days. Red: it does worse. Differenced per run before the median, so whatever is wrong with the reach or the rating curve is in both terms and cancels — this is the least noisy per-gauge number here."},
+
+ {k:"d_beta", g:"Forecast", n:"Volume bias: forecast minus control", kind:"div",
+  lo:-1, hi:1, mid:0, dec:2, scored:1,
+  note:"Difference in KGE beta — the ratio of mean forecast to mean observed. Red means the forecast runs lower than the control does on the same days."},
+
+ {k:"d_r", g:"Forecast", n:"Correlation: forecast minus control", kind:"div",
+  lo:-0.5, hi:0.5, mid:0, dec:2, scored:1,
+  note:"Difference in the correlation term. Positive means the weather forecast adds timing information the reanalysis run did not have."},
+
+ {k:"fc_kge", g:"Forecast", n:"KGE′ of the forecast (raw)", kind:"div",
+  lo:-1, hi:1, mid:0, dec:2, scored:1, noisy:1,
+  note:"The forecast scored against the gauge, with nothing subtracted. Mostly a map of the gauge and the reach, not of the forecast — its spread across gauges is 3.2× the paired difference above. Use the difference layers to compare rivers."},
+
+ {k:"retro_kge", g:"Forecast", n:"KGE′ of the control (retrospective)", kind:"div",
+  lo:-1, hi:1, mid:0, dec:2, scored:1, noisy:1,
+  note:"The same model driven by reanalysis instead of a weather forecast, on the same days. This is the ceiling a forecast could reach at this gauge."},
+
+ {k:"fc_beta", g:"Forecast", n:"Volume bias of the forecast", kind:"div",
+  lo:0, hi:2, mid:1, dec:2, scored:1, noisy:1,
+  note:"Mean forecast ÷ mean observed over the event. One is right; red is too low, blue too high. The centre is 1, not 0."},
+
+ {k:"crpss_by_lead", g:"Forecast", n:"CRPSS by lead day", kind:"div", axis:"lead",
+  lo:-1, hi:1, mid:0, dec:2, scored:1,
+  note:"Continuous ranked probability skill against the gauge's own seasonal climatology. Blue beats climatology, red loses to it. Zero is the break-even line."},
+
+ {k:"rpss_by_lead", g:"Forecast", n:"RPSS by lead day", kind:"div", axis:"lead",
+  lo:-1, hi:1, mid:0, dec:2, scored:1,
+  note:"Ranked probability skill over the return-period categories, against climatology. Null wherever the reference was too thin to form."},
+
+ {k:"any_crossed_by_level", g:"Forecast", n:"Any member crossed the level", kind:"seq",
+  pal:SEQ_BLUE, axis:"level", lo:0, hi:1, pct:1, dec:2, scored:1,
+  note:"Share of this gauge's floods where AT LEAST ONE of the 51 members crossed the level at some lead. The loosest possible definition of a warning — about three times the rate a majority of members ever reach."},
+
+ {k:"warn_lead_by_level", g:"Forecast", n:"Warning time, majority of members", kind:"seq",
+  pal:SEQ_BLUE, axis:"level", lo:0, hi:14, dec:1, unit:" d", scored:1, ladder:1,
+  note:"Lead in days at which a MAJORITY of members first crossed, median over this gauge's floods. Null where a majority never crossed. The value lands on a ladder rung, so it is as much a property of which runs were fetched as of the model."},
+
+ {k:"peak_share_by_level", g:"Forecast", n:"Share of members above the level", kind:"seq",
+  pal:SEQ_BLUE, axis:"level", lo:0, hi:1, pct:1, dec:2, scored:1,
+  note:"At the forecast's own peak, what fraction of the 51 members stood above this return period. A continuous version of the warning question."},
+
+ {k:"pod", g:"Forecast", n:"POD (probability of detection)", kind:"seq", pal:SEQ_BLUE,
+  lo:0, hi:1, dec:2, scored:1,
+  note:"Floods the model flagged, as a share of floods that happened. Scored against the gauge's own observed fit."},
+
+ {k:"far", g:"Forecast", n:"FAR (false alarm ratio)", kind:"seq", pal:SEQ_WARM,
+  lo:0, hi:1, dec:2, scored:1, invert:1,
+  note:"Of the days the model flagged, the share where nothing happened. Dark is bad here — this is the one layer where a darker mark is a worse gauge."},
+
+ {k:"csi", g:"Forecast", n:"CSI (critical success index)", kind:"seq", pal:SEQ_BLUE,
+  lo:0, hi:0.6, dec:2, scored:1,
+  note:"Hits ÷ (hits + misses + false alarms). CSI depends on how often the event happens, so values are comparable only between gauges at the same return period."},
+
+ {k:"n_events", g:"Forecast", n:"Floods actually scored", kind:"seq", pal:SEQ_BLUE,
+  lo:0, hi:8, dec:0, scored:1,
+  note:"How many of this gauge's floods this run scored. The median is 2 — read every forecast layer above with this one in mind."},
+
+ {k:"n_runs", g:"Forecast", n:"Forecast runs behind the score", kind:"seq", pal:SEQ_BLUE,
+  lo:0, hi:60, dec:0, scored:1,
+  note:"Events × ladder rungs. More runs is a better-determined gauge, not a better model."},
+];
+
+/* ---------------------------------------------------------------- app state */
+let D = null;                      // the payload
+let layer = LAYERS.find(l => l.recommended) || LAYERS[0];
+let lead = 3, levelIdx = 0;
+let view = {x:0, y:0, s:1};        // pan in degrees, s = zoom
+let filt = {assigned:true, scored:false, discharge:false, minev:0};
+let picked = null, scoredOf = null;
+
+const $ = id => document.getElementById(id);
+const cv = $("map"), ctx = cv.getContext("2d");
+const fmt = (v, d=2, u="") =>
+  (v === null || v === undefined || Number.isNaN(v)) ? "—"
+    : (typeof v === "number" ? v.toFixed(d) : String(v)) + u;
+
+/* ------------------------------------------------------------------- derive */
+/* Columns the page computes rather than the server, because they are foldings
+   of a raw column that the rail still shows in full. */
+function rightsOf(i){
+  const s = D.enums.shareable[D.cols.shareable[i]];
+  if (s === undefined || s === null || s === "Unknown") return null;
+  if (s.startsWith("Yes")) return "open";
+  if (s === "Conditions") return "cond";
+  return "closed";                                  // both "No ..." spellings
+}
+function gradeOf(i){
+  const g = D.enums.grade[D.cols.grade[i]];
+  if (g === undefined || g === null || g === "none" || g === "no_coordinates") return null;
+  if (g === "high") return "high";
+  if (g === "medium") return "medium";
+  return "other";
+}
+function coversOf(i){
+  const v = D.cols.covers_archive[i];
+  return v === null || v === undefined ? null : (v ? "yes" : "no");
+}
+function recencyOf(i){
+  const d = D.cols.days_since_last[i];
+  return d === null || d === undefined ? null : d / 365.25;
+}
+
+/* The value a gauge shows under the current layer, or null. */
+function valueAt(i){
+  const L = layer;
+  if (L.derive === "rights")  return rightsOf(i);
+  if (L.derive === "grade")   return gradeOf(i);
+  if (L.derive === "covers")  return coversOf(i);
+  if (L.derive === "recency") return recencyOf(i);
+  if (L.scored){
+    const s = scoredOf[i];
+    if (s === undefined) return null;
+    if (L.axis === "lead"){
+      const a = D.score[L.k][s]; return a ? a[lead] ?? null : null;
+    }
+    if (L.axis === "level"){
+      const a = D.score[L.k][s]; return a ? a[levelIdx] ?? null : null;
+    }
+    return D.score[L.k][s] ?? null;
+  }
+  if (L.kind === "cat"){
+    const code = D.cols[L.k][i];
+    return code < 0 ? null : D.enums[L.k][code];
+  }
+  return D.cols[L.k][i] ?? null;
+}
+
+/* ------------------------------------------------------------------- colour */
+function rampColor(v, L){
+  if (L.kind === "cat"){
+    const c = L.cats.find(c => c.v === v);
+    return c ? c.c : null;
+  }
+  if (v === null || v === undefined || Number.isNaN(v)) return null;
+  if (L.kind === "div"){
+    const mid = L.mid ?? 0, half = Math.max(L.hi - mid, mid - L.lo) || 1;
+    let t = (v - mid) / half;                        // -1 .. 1
+    t = Math.max(-1, Math.min(1, t));
+    const n = DIVERGING.length, c = (n - 1) / 2;
+    return DIVERGING[Math.round(c + t * c)];
+  }
+  const pal = L.pal || SEQ_BLUE;
+  let t = (v - L.lo) / ((L.hi - L.lo) || 1);
+  t = Math.max(0, Math.min(1, t));
+  return pal[Math.round(t * (pal.length - 1))];
+}
+
+/* ---------------------------------------------------------------- filtering */
+function visible(i){
+  if (filt.assigned && D.enums.river_status[D.cols.river_status[i]] !== "assigned")
+    return false;
+  if (filt.discharge && !(D.cols.n_discharge[i] > 0)) return false;
+  const sc = scoredOf[i] !== undefined;
+  if (filt.scored && !sc) return false;
+  if (filt.minev > 0 && !(D.cols.n_events[i] >= filt.minev)) return false;
+  return true;
+}
+
+/* ------------------------------------------------------------- map geometry */
+function fit(){
+  const w = cv.width / devicePixelRatio, h = cv.height / devicePixelRatio;
+  view.s = Math.min(w / 360, h / 180);
+  view.x = 0; view.y = 0;
+  draw();
+}
+function px(lon){ return (cv.width/devicePixelRatio)/2 + (lon - view.x) * view.s; }
+function py(lat){ return (cv.height/devicePixelRatio)/2 - (lat - view.y) * view.s; }
+function invx(x){ return (x - (cv.width/devicePixelRatio)/2) / view.s + view.x; }
+function invy(y){ return view.y - (y - (cv.height/devicePixelRatio)/2) / view.s; }
+
+function resize(){
+  const r = cv.parentElement.getBoundingClientRect();
+  cv.width = Math.round(r.width * devicePixelRatio);
+  cv.height = Math.round(r.height * devicePixelRatio);
+  ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
+  draw();
+}
+
+/* ---------------------------------------------------------------- the draw */
+function draw(){
+  if (!D) return;
+  const w = cv.width/devicePixelRatio, h = cv.height/devicePixelRatio;
+  ctx.clearRect(0,0,w,h);
+  ctx.fillStyle = getComputedStyle(document.documentElement)
+                    .getPropertyValue("--water").trim() || "#e1e8f2";
+  ctx.fillRect(0,0,w,h);
+
+  // Basemap first: geography is orientation, the gauges are the subject.
+  ctx.lineWidth = 1; ctx.strokeStyle = "#c7d2e2";
+  for (const line of D.basemap.coast || []) strokePath(line);
+  ctx.strokeStyle = "#d7dfeb";
+  for (const line of D.basemap.countries || []) strokePath(line);
+
+  // Bucket by colour and fill once per bucket: 94,409 individual fill calls
+  // drop a frame, ~14 do not.
+  const buckets = new Map(), nulls = [];
+  const n = D.n;
+  for (let i = 0; i < n; i++){
+    if (!visible(i)) continue;
+    const c = rampColor(valueAt(i), layer);
+    if (c === null){ nulls.push(i); continue; }
+    let b = buckets.get(c); if (!b){ b = []; buckets.set(c, b); }
+    b.push(i);
+  }
+
+  // Null state: a hollow ring, smaller. Shape and size carry it, not hue --
+  // a grey fill sits dE 15.0 from the aqua slot, which is the floor, and a
+  // reader should never have to tell "no value" from a category by colour.
+  const r0 = Math.max(0.9, Math.min(2.6, 0.5 + view.s * 0.32));
+  ctx.lineWidth = 1; ctx.strokeStyle = NULLC;
+  ctx.beginPath();
+  for (const i of nulls){
+    const x = px(D.cols.lon[i]), y = py(D.cols.lat[i]);
+    if (x < -6 || y < -6 || x > w+6 || y > h+6) continue;
+    ctx.moveTo(x + r0, y); ctx.arc(x, y, r0, 0, 6.2832);
+  }
+  ctx.stroke();
+
+  // Valued marks. The last drawn wins where dots overlap, so the order is not
+  // cosmetic -- it decides which gauges a reader can see at all.
+  //
+  // Ramped layers: extremes last, so the worst gauges are never buried under
+  // the best, which would flatter the model exactly where it matters.
+  //
+  // Categorical layers: a category colour sits in no ramp, so rank() scored
+  // every one of them the same and the order fell out of whichever category
+  // the lowest gid happened to carry. On `measures` that drew 29,556 "both"
+  // gauges over the top of everything else. Commonest first so it lands at the
+  // BOTTOM, rarest last on top -- a category of 2,861 is otherwise invisible
+  // beside one of 47,816.
+  const order = layer.kind === "cat"
+    ? [...buckets.keys()].sort((a,b) => buckets.get(b).length - buckets.get(a).length)
+    : [...buckets.keys()].sort((a,b) => rank(a) - rank(b));
+  const r1 = r0 + 0.4;
+  for (const c of order){
+    ctx.fillStyle = c;
+    ctx.beginPath();
+    for (const i of buckets.get(c)){
+      const x = px(D.cols.lon[i]), y = py(D.cols.lat[i]);
+      if (x < -6 || y < -6 || x > w+6 || y > h+6) continue;
+      ctx.moveTo(x + r1, y); ctx.arc(x, y, r1, 0, 6.2832);
+    }
+    ctx.fill();
+  }
+
+  if (picked !== null && visible(picked)){
+    const x = px(D.cols.lon[picked]), y = py(D.cols.lat[picked]);
+    ctx.strokeStyle = "#1d1d24"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x, y, r1 + 3.5, 0, 6.2832); ctx.stroke();
+  }
+}
+function rank(c){
+  const d = DIVERGING.indexOf(c);
+  if (d >= 0) return Math.abs(d - (DIVERGING.length-1)/2);   // extremes last
+  const s = (layer.pal || SEQ_BLUE).indexOf(c);
+  return s >= 0 ? (layer.invert ? s : s) : 99;
+}
+function strokePath(line){
+  ctx.beginPath();
+  for (let j = 0; j < line.length; j++){
+    const x = px(line[j][0]), y = py(line[j][1]);
+    j ? ctx.lineTo(x,y) : ctx.moveTo(x,y);
+  }
+  ctx.stroke();
+}
+
+/* ------------------------------------------------------------------ legend */
+function renderLegend(){
+  const L = layer, el = $("legend");
+  let title = L.n;
+  if (L.axis === "lead")  title += ` — lead day ${lead}`;
+  if (L.axis === "level") title += ` — RP${D.meta.rp_levels[levelIdx]}`;
+
+  let body = "";
+  if (L.kind === "cat"){
+    const counts = countCats();
+    body = '<div class="swatches">' + L.cats.map(c =>
+      `<div class="sw"><i style="background:${c.c}"></i><b>${c.l}</b>
+        <em>${(counts[c.v]||0).toLocaleString()}</em></div>`).join("") +
+      `<div class="sw"><i class="ring"></i><b>${L.nullLabel||"No value"}</b>
+        <em>${(counts.__null||0).toLocaleString()}</em></div></div>`;
+  } else {
+    const pal = L.kind === "div" ? DIVERGING : (L.pal || SEQ_BLUE);
+    const stops = pal.map((c,i) =>
+      `${c} ${(i*100/(pal.length-1)).toFixed(1)}%`).join(",");
+    const lo = L.pct ? (L.lo*100).toFixed(0)+"%" : fmt(L.lo, L.dec ?? 2, L.unit||"");
+    const hi = L.pct ? (L.hi*100).toFixed(0)+"%" : fmt(L.hi, L.dec ?? 2, L.unit||"");
+    const mid = L.kind === "div"
+      ? `<span>${fmt(L.mid ?? 0, L.dec ?? 2, L.unit||"")}</span>` : "<span></span>";
+    body = `<div style="height:11px;border-radius:3px;background:linear-gradient(90deg,${stops})"></div>
+      <div class="lgticks"><span>${lo}</span>${mid}<span>${hi}</span></div>
+      <div class="sw" style="margin-top:6px"><i class="ring"></i>
+        <b>No value</b><em>${countNull().toLocaleString()}</em></div>`;
+  }
+
+  let note = L.note;
+  if (L.scored)
+    note += " Only gauges with a scored flood carry this; the rest are hollow.";
+  if (L.ladder && D.meta.ladder)
+    note += ` Rungs fetched: ${D.meta.ladder.join(", ")} days.`;
+
+  el.innerHTML = `<div class="lgtitle">${title}</div>${body}
+    <div class="lgnote">${note}</div>`;
+}
+function countCats(){
+  const out = {__null:0};
+  for (let i = 0; i < D.n; i++){
+    if (!visible(i)) continue;
+    const v = valueAt(i);
+    const c = layer.cats.find(c => c.v === v);
+    if (c) out[c.v] = (out[c.v]||0) + 1; else out.__null++;
+  }
+  return out;
+}
+function countNull(){
+  let k = 0;
+  for (let i = 0; i < D.n; i++){
+    if (!visible(i)) continue;
+    const v = valueAt(i);
+    if (v === null || v === undefined || Number.isNaN(v)) k++;
+  }
+  return k;
+}
+
+/* -------------------------------------------------------------------- rail */
+async function showGauge(i){
+  picked = i; draw();
+  const rail = $("rail");
+  rail.innerHTML = '<p class="empty">loading…</p>';
+  let g = {};
+  try { g = await (await fetch(`/api/gauge?gid=${D.cols.gid[i]}`)).json(); }
+  catch (e) { rail.innerHTML = '<p class="empty">could not load this gauge</p>'; return; }
+
+  const row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
+  const yrs = g.days_since_last === null ? "—"
+        : (g.days_since_last/365.25).toFixed(1) + " yr ago";
+
+  let html = `<h2>${g.station_name || g.river_name || "Gauge " + g.gid}</h2>
+    <div class="st">${g.provider || "—"}${g.country ? " · " + g.country : ""} ·
+      gauge ${g.gid}${g.river_id ? " · reach " + g.river_id : ""}</div>`;
+
+  html += `<section><h3>The gauge</h3><dl class="kv">
+    ${row("Measures", g.measures === "both" ? "discharge and water level"
+            : (g.measures || "—").replace("_"," "))}
+    ${row("Record", (g.first_day||"—") + " → " + (g.last_day||"—"))}
+    ${row("Length", fmt(g.span_years,1," yr"))}
+    ${row("Completeness", g.completeness === null ? "—"
+            : (g.completeness*100).toFixed(0) + "%")}
+    ${row("Days with a reading", (g.days_with_data||0).toLocaleString())}
+    ${row("Last reading", yrs)}
+    ${row("Reaches the archive", g.covers_archive === null ? "—"
+            : (g.covers_archive ? "yes" : "no"))}
+    </dl></section>`;
+
+  html += `<section><h3>Rights</h3><dl class="kv">
+    ${row("Shareable", g.shareable || "—")}
+    ${row("Agency", g.agency || "—")}
+    </dl><div class="hint">${g.licence || "No licence text recorded."}</div></section>`;
+
+  html += `<section><h3>Assignment</h3><dl class="kv">
+    ${row("Status", g.river_status || "—")}
+    ${row("Grade", g.grade || "—")}
+    ${row("Distance to reach", fmt(g.distance_m, 0, " m"))}
+    ${row("Catchment area error", g.area_error === null ? "—"
+            : (g.area_error*100).toFixed(0) + "%")}
+    </dl></section>`;
+
+  if (g.fit_nyears){
+    html += `<section><h3>Its own flood levels</h3><dl class="kv">
+      ${row("Annual maxima", g.fit_nyears + " yr (tier " + (g.fit_tier_all||"—") + ")")}
+      ${row("RP2", fmt(g.rp2,1," m³/s"))}
+      ${row("RP10", fmt(g.rp10,1," m³/s"))}
+      ${row("RP100", fmt(g.rp100,1," m³/s"))}
+      </dl><div class="hint">Fitted Gumbel, method of moments, on this gauge's own
+      record — the same method RFS uses, so the two are comparable.</div></section>`;
+  }
+
+  if (g.n_runs){
+    html += `<section><h3>Forecast</h3>
+      <div class="warnbox">Scored on <b>${g.n_events}</b>
+      flood${g.n_events===1?"":"s"} over ${g.n_runs} runs. The median gauge has two,
+      so treat a single gauge's score as an anecdote and the grouped summary as
+      the result.</div>
+      <dl class="kv">
+      ${row("KGE′ forecast", fmt(g.fc_kge))}
+      ${row("KGE′ control", fmt(g.retro_kge))}
+      ${row("Difference", fmt(g.d_kge))}
+      ${row("Volume bias (β)", fmt(g.fc_beta) + " vs " + fmt(g.retro_beta))}
+      ${row("Correlation (r)", fmt(g.fc_r) + " vs " + fmt(g.retro_r))}
+      ${row("Peak timing", fmt(g.peak_timing_h, 0, " h"))}
+      </dl>
+      <div class="hint">Every forecast number sits beside the same model driven by
+      reanalysis on the same days. Quote them together: a miss the control also
+      makes is a model error, not a forecasting one.</div>`;
+
+    html += spark(g.crpss_by_lead, "CRPSS by lead day", "lead day", "CRPSS",
+      "Above the zero line the forecast beats the gauge's own seasonal climatology.",
+      D.meta.ladder);
+    html += spark(g.any_crossed_by_level, "Warning rate by return period",
+      "return period", "share of floods",
+      "Share of this gauge's floods where at least one of the 51 members crossed " +
+      "that level. The loosest definition of a warning there is — a majority of " +
+      "members reaches roughly a third of these rates.",
+      null, D.meta.rp_levels, [0, 1]);
+    html += "</section>";
+  } else {
+    html += `<section><h3>Forecast</h3>
+      <div class="empty">No scored flood at this gauge.${
+        g.n_events_found ? " The gauge recorded " + g.n_events_found +
+        " flood(s) in the archive window, but this run did not score them." :
+        (g.covers_archive === false
+          ? " Its record ends before the forecast archive begins."
+          : " No excursion above its own 2-year level since 2024-07-01.")}
+      </div></section>`;
+  }
+  rail.innerHTML = html;
+}
+
+/* A sparkline with both axes named and a line on how to read it -- a bare
+   sparkline with no scale is decoration. */
+function spark(arr, title, xlab, ylab, how, rungs, xticks, domain){
+  if (!arr || !arr.some(v => v !== null && v !== undefined)) return "";
+  const w = 320, h = 104, pl = 34, pb = 30, pt = 8, pr = xticks ? 20 : 6;
+  const vals = arr.map(v => (v === null || v === undefined) ? null : v);
+  const good = vals.filter(v => v !== null);
+  let lo, hi;
+  if (domain){ [lo, hi] = domain; }
+  else {
+    lo = Math.min(...good); hi = Math.max(...good);
+    if (lo === hi){ lo -= 0.5; hi += 0.5; }
+  }
+  const zero = lo < 0 && hi > 0;
+  const X = i => pl + i * (w - pl - pr) / Math.max(1, vals.length - 1);
+  const Y = v => pt + (hi - v) * (h - pt - pb) / (hi - lo);
+  let pts = "", dots = "";
+  vals.forEach((v,i) => {
+    if (v === null) return;
+    pts += (pts ? " L" : "M") + X(i).toFixed(1) + " " + Y(v).toFixed(1);
+    const rung = rungs && rungs.includes(i);
+    dots += `<circle cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}"
+      r="${rung ? 3.2 : 2.2}" fill="${rung ? "#2a78d6" : "#7b88a1"}"/>`;
+  });
+  const zl = zero ? `<line x1="${pl}" x2="${w-pr}" y1="${Y(0).toFixed(1)}"
+      y2="${Y(0).toFixed(1)}" stroke="#c3ccdc" stroke-dasharray="3 3"/>` : "";
+  const tickLabels = (xticks || vals.map((_,i)=>i))
+    .map((t,i) => `<text x="${X(i).toFixed(1)}" y="${h-17}" font-size="9"
+      fill="#7b88a1" text-anchor="middle">${xticks?"RP"+t:t}</text>`)
+    .filter((_,i) => xticks || i % 3 === 0).join("");
+  return `<div style="margin-top:12px"><h3>${title}</h3>
+    <svg class="spark" viewBox="0 0 ${w} ${h}" role="img" aria-label="${title}">
+      ${zl}
+      <text x="4" y="${pt+8}" font-size="9" fill="#7b88a1">${hi.toFixed(2)}</text>
+      <text x="4" y="${h-pb}" font-size="9" fill="#7b88a1">${lo.toFixed(2)}</text>
+      <text x="4" y="${(h)/2}" font-size="9" fill="#7b88a1"
+        transform="rotate(-90 10 ${h/2})" text-anchor="middle">${ylab}</text>
+      <path d="${pts}" fill="none" stroke="#2a78d6" stroke-width="2"/>
+      ${dots}${tickLabels}
+      <text x="${(w+pl)/2}" y="${h-3}" font-size="9" fill="#7b88a1"
+        text-anchor="middle">${xlab}</text>
+    </svg>
+    <div class="sparkcap">${how}${rungs ? " Larger dots are ladder rungs — the leads actually fetched; the points between them rest on fewer runs." : ""}</div></div>`;
+}
+
+/* ----------------------------------------------------------------- summary */
+const GROUPS = [
+  {k:"country", n:"Country"},
+  {k:"measures", n:"What it measures"},
+  {k:"shareable", n:"Rights"},
+  {k:"river_status", n:"Assignment"},
+  {k:"grade", n:"Match grade"},
+];
+function renderSummary(){
+  const el = $("summary");
+  const gk = (el.dataset.group || "country");
+  const rows = new Map();
+  for (let i = 0; i < D.n; i++){
+    if (!visible(i)) continue;
+    const code = D.cols[gk][i];
+    const key = code < 0 ? "(none)" : D.enums[gk][code];
+    let r = rows.get(key);
+    if (!r){ r = {key, n:0, vals:[]}; rows.set(key, r); }
+    r.n++;
+    const v = valueAt(i);
+    if (typeof v === "number" && !Number.isNaN(v)) r.vals.push(v);
+  }
+  const list = [...rows.values()]
+    .map(r => ({...r, med: median(r.vals)}))
+    .sort((a,b) => b.n - a.n).slice(0, 30);
+  const maxN = Math.max(...list.map(r => r.n), 1);
+  const numeric = layer.kind !== "cat";
+
+  el.innerHTML = `
+    <div class="card">
+      <h3>${layer.n}${layer.axis === "lead" ? ` — lead day ${lead}` : ""}${
+        layer.axis === "level" ? ` — RP${D.meta.rp_levels[levelIdx]}` : ""} by group</h3>
+      <p class="cap">${layer.note}</p>
+      <div class="ctl" style="margin-bottom:12px">
+        <label for="sumGroup">Group by</label>
+        <select id="sumGroup">${GROUPS.map(g =>
+          `<option value="${g.k}"${g.k===gk?" selected":""}>${g.n}</option>`).join("")}</select>
+      </div>
+      <table><thead><tr>
+        <th>${GROUPS.find(g=>g.k===gk).n}</th>
+        <th>Gauges</th>
+        <th>${numeric ? "Median" : "—"}</th>
+        <th>With a value</th>
+      </tr></thead><tbody>
+      ${list.map(r => `<tr>
+        <td>${r.key}</td>
+        <td class="num"><div class="barcell">
+          <i style="width:${(r.n/maxN*70).toFixed(1)}px"></i>${r.n.toLocaleString()}</div></td>
+        <td class="num">${numeric ? fmt(r.med, layer.dec ?? 2, layer.unit||"") : "—"}</td>
+        <td class="num">${r.vals.length.toLocaleString()}</td>
+      </tr>`).join("")}
+      </tbody></table>
+      <p class="cap" style="margin-top:12px">Median, never mean: KGE′ and the
+      skill scores are unbounded below, so one bad gauge moves a mean and cannot
+      move a median. "With a value" is the sample each median rests on — where it
+      is small, the median is an anecdote.</p>
+    </div>`;
+  $("sumGroup").onchange = e => { el.dataset.group = e.target.value; renderSummary(); };
+}
+function median(a){
+  if (!a.length) return null;
+  const s = [...a].sort((x,y) => x-y), m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m-1] + s[m]) / 2;
+}
+
+/* -------------------------------------------------------------------- wire */
+function buildLayerPicker(){
+  const groups = [...new Set(LAYERS.map(l => l.g))];
+  $("group").innerHTML = groups.map(g => `<option value="${g}">${g}</option>`).join("");
+  $("group").value = layer.g;
+  fillLayers();
+}
+function fillLayers(){
+  const g = $("group").value;
+  const mine = LAYERS.filter(l => l.g === g);
+  $("layer").innerHTML = mine.map(l =>
+    `<option value="${l.k}">${l.n}${l.recommended ? " ★" : ""}</option>`).join("");
+  if (!mine.find(l => l.k === layer.k)) layer = mine[0];
+  $("layer").value = layer.k;
+  onLayer();
+}
+function onLayer(){
+  layer = LAYERS.find(l => l.k === $("layer").value && l.g === $("group").value)
+          || LAYERS[0];
+  $("leadCtl").hidden  = layer.axis !== "lead";
+  $("levelCtl").hidden = layer.axis !== "level";
+  draw(); renderLegend();
+  if ($("summary").classList.contains("on")) renderSummary();
+}
+
+function nearest(mx, my){
+  const lon = invx(mx), lat = invy(my), tol = 9 / view.s;
+  let best = null, bd = tol * tol;
+  for (let i = 0; i < D.n; i++){
+    if (!visible(i)) continue;
+    const dx = D.cols.lon[i] - lon, dy = D.cols.lat[i] - lat;
+    const d = dx*dx + dy*dy;
+    if (d < bd){ bd = d; best = i; }
+  }
+  return best;
+}
+
+function boot(data){
+  D = data;
+  scoredOf = {};
+  D.scored.forEach((rowIdx, s) => { scoredOf[rowIdx] = s; });
+  const m = D.meta || {};
+  $("sub").textContent =
+    `${D.n.toLocaleString()} gauges · ${D.scored.length.toLocaleString()} with a scored flood` +
+    (m.archive_start ? ` · forecast archive ${m.archive_start} → ${m.archive_end}` : "");
+  $("level").innerHTML = (m.rp_levels || [2]).map((r,i) =>
+    `<option value="${i}">RP${r}</option>`).join("");
+  buildLayerPicker();
+  resize(); fit();
+}
+
+$("group").onchange = fillLayers;
+$("layer").onchange = onLayer;
+$("lead").oninput = e => { lead = +e.target.value;
+  $("leadOut").textContent = "day " + lead; draw(); renderLegend(); };
+$("level").onchange = e => { levelIdx = +e.target.value; draw(); renderLegend(); };
+$("minev").oninput = e => { filt.minev = +e.target.value;
+  $("minevOut").textContent = filt.minev ? "≥ " + filt.minev : "any";
+  draw(); renderLegend(); };
+for (const [id, key] of [["fAssigned","assigned"],["fScored","scored"],["fDiscg","discharge"]]){
+  $(id).onclick = () => {
+    filt[key] = !filt[key];
+    $(id).setAttribute("aria-pressed", String(filt[key]));
+    draw(); renderLegend();
+  };
+}
+$("reset").onclick = () => {
+  filt = {assigned:true, scored:false, discharge:false, minev:0};
+  $("fAssigned").setAttribute("aria-pressed","true");
+  $("fScored").setAttribute("aria-pressed","false");
+  $("fDiscg").setAttribute("aria-pressed","false");
+  $("minev").value = 0; $("minevOut").textContent = "any";
+  fit(); renderLegend();
+};
+$("zin").onclick = () => { view.s *= 1.5; draw(); };
+$("zout").onclick = () => { view.s /= 1.5; draw(); };
+$("zfit").onclick = fit;
+$("tabMap").onclick = () => {
+  $("tabMap").setAttribute("aria-pressed","true");
+  $("tabSum").setAttribute("aria-pressed","false");
+  $("stage").classList.remove("off"); $("summary").classList.remove("on");
+  resize();
+};
+$("tabSum").onclick = () => {
+  $("tabSum").setAttribute("aria-pressed","true");
+  $("tabMap").setAttribute("aria-pressed","false");
+  $("stage").classList.add("off"); $("summary").classList.add("on");
+  renderSummary();
+};
+
+let drag = null;
+cv.addEventListener("mousedown", e => { drag = {x:e.offsetX, y:e.offsetY,
+  vx:view.x, vy:view.y, moved:false}; });
+addEventListener("mouseup", () => {
+  if (drag && !drag.moved){
+    const i = nearest(drag.x, drag.y);
+    if (i !== null) showGauge(i);
+  }
+  drag = null;
+});
+cv.addEventListener("mousemove", e => {
+  if (drag){
+    const dx = e.offsetX - drag.x, dy = e.offsetY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+    view.x = drag.vx - dx / view.s;
+    view.y = drag.vy + dy / view.s;
+    draw();
+    $("tip").style.display = "none";
+    return;
+  }
+  const i = nearest(e.offsetX, e.offsetY), tip = $("tip");
+  if (i === null){ tip.style.display = "none"; return; }
+  const v = valueAt(i);
+  const shown = (v === null || v === undefined) ? "no value"
+    : (typeof v === "number"
+        ? (layer.pct ? (v*100).toFixed(0) + "%"
+                     : v.toFixed(layer.dec ?? 2) + (layer.unit || ""))
+        : (layer.cats ? (layer.cats.find(c=>c.v===v)||{l:v}).l : v));
+  tip.innerHTML = `<b>${layer.n}:</b> ${shown}<br>
+    <span style="color:var(--ink-3)">gauge ${D.cols.gid[i]} ·
+    ${D.enums.country[D.cols.country[i]] || "—"}${
+      D.cols.n_events[i] ? " · " + D.cols.n_events[i] + " scored flood(s)" : ""}</span>`;
+  tip.style.display = "block";
+  tip.style.left = Math.min(e.offsetX + 14, cv.clientWidth - 230) + "px";
+  tip.style.top  = (e.offsetY + 14) + "px";
+});
+cv.addEventListener("mouseleave", () => { $("tip").style.display = "none"; });
+cv.addEventListener("wheel", e => {
+  e.preventDefault();
+  const k = e.deltaY < 0 ? 1.15 : 1/1.15;
+  const lon = invx(e.offsetX), lat = invy(e.offsetY);
+  view.s *= k;
+  view.x = lon - (e.offsetX - (cv.width/devicePixelRatio)/2) / view.s;
+  view.y = lat + (e.offsetY - (cv.height/devicePixelRatio)/2) / view.s;
+  draw();
+}, {passive:false});
+addEventListener("resize", resize);
+
+fetch("/api/gauges").then(r => r.json()).then(boot).catch(e => {
+  document.body.innerHTML =
+    '<p class="loading">could not load /api/gauges — is serve_map.py running?</p>';
+});
+})();
+</script>
+</body>
+</html>
