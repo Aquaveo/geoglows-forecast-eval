@@ -1,0 +1,22 @@
+# Run outputs. Everything the pipeline writes lands in one of these, and none
+# of it belongs in git: extracts are gigabytes, and the observations are
+# licensed by the agencies that collect them and are not ours to redistribute.
+.gauge-eval*/
+.geoglows-cache/
+
+# Observed data of any kind, wherever it lands. Belt and braces: the rule above
+# depends on the output directory being named correctly, and this one does not.
+*.duckdb
+*.parquet
+*.npz
+*.npy
+*.ndjson
+*.csv
+*.xlsx
+*.zarr/
+
+node_modules/
+__pycache__/
+*.py[cod]
+*.log
+.DS_Store

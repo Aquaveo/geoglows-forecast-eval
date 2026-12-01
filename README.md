@@ -1,0 +1,90 @@
+# geoglows-forecast-eval
+
+Scores **RFS ensemble forecasts** against observed discharge, for floods found
+in the gauge record, and draws the result as a per-gauge world map.
+
+RFS is the hydrological model delivered through GEOGLOWS. This repository is
+the batch half of its evaluation: it reads the forecast archive, finds every
+flood each gauge recorded inside it, and scores what the forecast said about
+each one — then collapses that to one row per gauge for the map.
+
+## Where this sits
+
+| repository | scores | against |
+|---|---|---|
+| **geoglows-forecast-eval** (here) | the **forecast** archive, 2024-07-01 onward | floods in the gauge record |
+| [geoglows-historical-eval](../geoglows-historical-eval) | the **retrospective**, 1940 onward | the whole paired daily record |
+| geoglows-evax | one reach, one event, in the browser | an uploaded gauge CSV |
+
+The third is the app this grew out of, and still depends on: every metric here
+is computed by the app's own `src/lib`, vendored under
+[`vendor/evax-lib`](vendor/README.md) so a batch number and an app number are
+the same number. **The app is the source of truth for metric code.**
+
+## What you need
+
+- **A Python with `duckdb >= 2.0`.** The gauge database is storage version 69
+  and older clients refuse to open it.
+- **The gauge database**, pointed at by `GAUGE_EVAL_DB`. There is no default:
+  it is several gigabytes and lives wherever it was built.
+- **Node**, for the scoring stage. `npm install` pulls one package, rolldown.
+
+```bash
+export GAUGE_EVAL_DB=/path/to/river-gauges.duckdb
+npm install
+```
+
+## Running it
+
+```bash
+python run.py --help          # every stage, in order
+python run.py inventory       # stage 1   ~6 min    find the floods
+python run.py extract         # stage 4   HOURS     the only expensive step
+python run.py score           # stage 5b  minutes   runs vendor/evax-lib via Node
+python run.py gauge-map       # stage 9   ~1 min    one row per gauge
+python run.py serve-map       # then open http://localhost:8766
+```
+
+[`docs/running.md`](docs/running.md) is the full guide — what each stage costs,
+what it writes, and the eight things that are easy to get wrong.
+
+The map needs no scored run: with no `scores.ndjson` it draws the gauge layers
+alone, so `gauge-map` and `serve-map` are useful before the first fetch.
+
+## Three things to know before quoting a number
+
+**Nothing here scores a forecast outside a flood window.** The fetch plan is
+built from the event inventory, so no forecast data exists for any other day —
+76,464 chunk-fetches against the 1,679,614 a whole-archive run would need.
+Every forecast metric is a flood-event-window metric.
+
+**The median scored gauge has two floods.** 54% have two or more and only 6.9%
+reach five, so a single gauge's forecast score is an anecdote. The map's default
+layer is therefore KGE′ *minus that gauge's own retrospective control*,
+differenced per run before the median: whatever is wrong with the reach, the
+routing or the rating curve sits in both terms and cancels. Measured, its
+spread across gauges is 1.93 against 6.13 for the raw score.
+
+**No bias correction, global or local.** The app's `src/lib/bias/*` is
+deliberately not vendored, so it cannot be imported by accident.
+
+## The documentation
+
+| | |
+|---|---|
+| [`docs/running.md`](docs/running.md) | how to run it, what it costs, what it writes |
+| [`docs/03-gauge-derived-evaluation.md`](docs/03-gauge-derived-evaluation.md) | why it is built this way — the method and every open decision |
+| [`docs/04-gauge-derived-results.md`](docs/04-gauge-derived-results.md) | what it found, run by run |
+| [`vendor/README.md`](vendor/README.md) | why the metric code is a copy, and how to check it has not drifted |
+
+## A note on the data
+
+**Observed data of any kind stays out of this repository**, in raw or derived
+form — the observations are licensed by the agencies that collect them and are
+not ours to redistribute. `.gitignore` enforces the file side of that twice:
+once by output directory and once by extension.
+
+What that rules out: station ids, coordinates, and any figure attached to a
+named station. What it does not rule out: statistics pooled across a run —
+medians, counts, percentile tables, the share of gauges past a threshold. Those
+are the substance of an evaluation and identify no station.
