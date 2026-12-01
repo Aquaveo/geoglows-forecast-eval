@@ -241,10 +241,10 @@ const LAYERS = [
   cats:[{v:"discharge",c:CAT[0],l:"Discharge only"},
         {v:"water_level",c:CAT[1],l:"Water level only"},
         {v:"both",c:CAT[2],l:"Both"}],
-  // Bottom first. Water level goes under everything: it is the one category
-  // that can never verify a forecast, so where it overlaps a gauge that can,
-  // the gauge that can is the one worth seeing.
-  draw:["water_level","discharge","both"],
+  // Water level underneath: it is the one category that can never verify a
+  // forecast, so where it overlaps a gauge that can, the gauge that can is the
+  // one worth seeing. The two discharge categories keep the default order.
+  draw:["water_level"],
   nullLabel:"Neither (no series)",
   note:"Only a discharge gauge can verify a forecast. A water-level gauge is on the map because it is a real station, not because it can be scored."},
 
@@ -253,6 +253,10 @@ const LAYERS = [
   cats:[{v:"open",c:STATUS.ok,l:"Open — use and redistribute"},
         {v:"cond",c:STATUS.warn,l:"Conditions apply"},
         {v:"closed",c:STATUS.bad,l:"Restricted — no redistribution"}],
+  // Restricted underneath: where a gauge you cannot redistribute overlaps one
+  // you can, the one you can use is the one worth seeing. The other two are
+  // left to the commonest-first default above it.
+  draw:["closed"],
   nullLabel:"Unknown",
   note:"Folded from the provider licence text, which is the authority — the rail shows it verbatim. Three colours because a map cannot carry six categories legibly."},
 
@@ -266,7 +270,10 @@ const LAYERS = [
 
  {k:"yrs_since_last", g:"Gauge", n:"How recent the last reading is", kind:"seq",
   pal:SEQ_WARM, lo:0, hi:30, dec:1, unit:" yr", derive:"recency",
-  note:"Years since the gauge last reported. Dark red is a long-dead station; pale is reporting now. A gauge that stopped before 2024-07-01 can never verify a forecast."},
+  // Most recent on top. The default puts the dark end last, which here would
+  // bury every live gauge under the dead ones sharing its pixel.
+  topEnd:"low",
+  note:"Years since the gauge last reported. Dark red is a long-dead station; pale is reporting now, and a gauge still reporting draws on top of one that stopped. A gauge that stopped before 2024-07-01 can never verify a forecast."},
 
  {k:"covers_archive", g:"Gauge", n:"Reaches the forecast archive", kind:"cat",
   derive:"covers",
@@ -346,7 +353,7 @@ const LAYERS = [
   note:"Floods the model flagged, as a share of floods that happened. Scored against the gauge's own observed fit."},
 
  {k:"far", g:"Forecast", n:"FAR (false alarm ratio)", kind:"seq", pal:SEQ_WARM,
-  lo:0, hi:1, dec:2, scored:1, invert:1,
+  lo:0, hi:1, dec:2, scored:1,
   note:"Of the days the model flagged, the share where nothing happened. Dark is bad here — this is the one layer where a darker mark is a worse gauge."},
 
  {k:"csi", g:"Forecast", n:"CSI (critical success index)", kind:"seq", pal:SEQ_BLUE,
@@ -575,11 +582,23 @@ function catOrder(buckets){
   return keys.sort((a, b) => at(a) - at(b) || byCount(a, b));
 }
 
+/* Bottom-to-top draw order for a ramped layer, as a sort key.
+ *
+ * Diverging: both extremes last, so the strongest values on either arm are
+ * never buried under the pale middle.
+ *
+ * Sequential: the dark end last by default -- the biggest magnitude on top,
+ * same reason. `topEnd:"low"` flips it, for a ramp where LOW is the value a
+ * reader is looking for: on the recency layer 0 years means "reporting now",
+ * and a live gauge should not disappear under a station that stopped in 1974.
+ */
 function rank(c){
   const d = DIVERGING.indexOf(c);
-  if (d >= 0) return Math.abs(d - (DIVERGING.length-1)/2);   // extremes last
-  const s = (layer.pal || SEQ_BLUE).indexOf(c);
-  return s >= 0 ? (layer.invert ? s : s) : 99;
+  if (d >= 0) return Math.abs(d - (DIVERGING.length-1)/2);
+  const pal = layer.pal || SEQ_BLUE;
+  const s = pal.indexOf(c);
+  if (s < 0) return 99;
+  return layer.topEnd === "low" ? pal.length - 1 - s : s;
 }
 function strokePath(line){
   ctx.beginPath();
