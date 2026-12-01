@@ -45,44 +45,83 @@ import forecast as F
 EPOCH = dt.date(1970, 1, 1)
 
 
-def plan_signature(plan: list[dict]) -> str:
-    """Fingerprint the plan's fetch scope: which reaches on which dates."""
+def date_signature(rows: list[dict]) -> str:
+    """Fingerprint the REACH SET one date asks for.
+
+    A date's extract holds exactly the reaches its plan wanted on that date, so
+    that reach set -- not the plan as a whole -- is what decides whether the
+    file on disk still satisfies the current plan.
+
+    The signature used to be global, over every (date, chunk, idx) triple. That
+    conflated two different changes. Widening the REACHES genuinely invalidates
+    the dates already fetched. Widening the DATES does not: the reaches wanted
+    on an already-finished date are identical, its extract is still complete,
+    and only the new dates need fetching. Under the old guard a second pass
+    over more dates refused to resume and refetched everything for nothing.
+    """
     h = hashlib.sha1()
-    for key in sorted({(r["date"], r["chunk"], r["idx"]) for r in plan}):
-        h.update(f"{key[0]}:{key[1]}:{key[2]}\n".encode())
-    return h.hexdigest()
+    for key in sorted({(r["chunk"], r["idx"]) for r in rows}):
+        h.update(f"{key[0]}:{key[1]}\n".encode())
+    return h.hexdigest()[:16]
 
 
-def check_signature(plan: list[dict], reset: bool) -> None:
-    sig = plan_signature(plan)
-    prior = C.CHECKPOINT_SIG.read_text().strip() if C.CHECKPOINT_SIG.exists() else ""
-
+def check_signature(by_date: dict[str, list[dict]], reset: bool) -> None:
+    """Keep the finished dates whose reach set is unchanged; drop the rest."""
     if reset:
         n = len(load_done())
         for f in C.EXTRACTS.glob("*.npz"):
             f.unlink()
         C.CHECKPOINT.unlink(missing_ok=True)
+        C.CHECKPOINT_SIG.unlink(missing_ok=True)
         print(f"--reset: cleared {n:,} checkpointed dates and their extracts")
-    elif prior != sig and load_done():
+        return
+
+    done = load_done()
+    if not done:
+        return
+
+    stale, unsigned = [], []
+    for d, sig in done.items():
+        want = date_signature(by_date[d]) if d in by_date else None
+        if want is None:            # the new plan does not want this date at all
+            continue
+        if not sig:
+            unsigned.append(d)
+        elif sig != want:
+            stale.append(d)
+
+    if unsigned:
         raise SystemExit(
-            f"checkpoint is for a different plan ({prior[:12] or 'unsigned'}, this "
-            f"one is {sig[:12]}).\n"
-            f"{len(load_done()):,} dates are marked done, but their extracts hold "
-            "only the reaches\nthat plan asked for -- resuming would skip those "
-            "dates and lose the rest.\nRe-run with --reset to start clean."
+            f"{len(unsigned):,} checkpointed dates predate per-date signatures, so "
+            "whether their\nextracts match this plan cannot be established. Re-run "
+            "with --reset to start clean."
         )
-    C.CHECKPOINT_SIG.write_text(sig + "\n")
+    if stale:
+        for d in stale:
+            (C.EXTRACTS / f"{d.replace('-', '')}.npz").unlink(missing_ok=True)
+        keep = {d: s for d, s in done.items() if d not in set(stale)}
+        C.CHECKPOINT.write_text("".join(f"{d}\t{s}\n" for d, s in sorted(keep.items())))
+        print(f"{len(stale):,} dates wanted a different reach set and were dropped; "
+              f"{len(keep):,} kept")
 
 
-def load_done() -> set[str]:
+def load_done() -> dict[str, str]:
+    """date -> reach-set signature. An empty signature means a legacy line."""
     if not C.CHECKPOINT.exists():
-        return set()
-    return {ln.strip() for ln in C.CHECKPOINT.read_text().splitlines() if ln.strip()}
+        return {}
+    out = {}
+    for ln in C.CHECKPOINT.read_text().splitlines():
+        ln = ln.strip()
+        if not ln:
+            continue
+        date, _, sig = ln.partition("\t")
+        out[date] = sig
+    return out
 
 
-def mark_done(date: str) -> None:
+def mark_done(date: str, sig: str = "") -> None:
     with C.CHECKPOINT.open("a") as fh:
-        fh.write(date + "\n")
+        fh.write(f"{date}\t{sig}\n")
 
 
 def extract_batch(dates: list[str], by_date: dict[str, list[dict]]):
@@ -235,12 +274,12 @@ def main() -> None:
         return
 
     plan = pq.read_table(C.PLAN).to_pylist()
-    check_signature(plan, args.reset)
 
     by_date: dict[str, list[dict]] = collections.defaultdict(list)
     for r in plan:
         by_date[r["date"]].append(r)
 
+    check_signature(by_date, args.reset)
     done = load_done()
     dates = sorted(d for d in by_date if d not in done)
     if args.limit_dates:
@@ -280,7 +319,7 @@ def main() -> None:
                 q=q,
                 **{k: np.asarray(v) for k, v in meta.items()},
             )
-            mark_done(date_s)
+            mark_done(date_s, date_signature(by_date[date_s]))
             n_series += len(q)
             done_dates += 1
         el = time.time() - t0
