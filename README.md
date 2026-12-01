@@ -60,10 +60,19 @@ Every forecast metric is a flood-event-window metric.
 
 **The median scored gauge has two floods.** 54% have two or more and only 6.9%
 reach five, so a single gauge's forecast score is an anecdote. The map's default
-layer is therefore KGE′ *minus that gauge's own retrospective control*,
-differenced per run before the median: whatever is wrong with the reach, the
-routing or the rating curve sits in both terms and cancels. Measured, its
-spread across gauges is 1.93 against 6.13 for the raw score.
+layer is therefore a *paired* one — the volume ratio of the forecast minus the
+same ratio for that gauge's own retrospective control, differenced per run
+before the median — so that whatever is wrong with the reach, the routing or
+the rating curve sits in both terms and cancels.
+
+**KGE′ is computed and stored but not mapped.** Every run here covers at most
+15 days, which is the forecast horizon and not a record: the median `kgeN` is
+exactly 15 and no run reaches 20. A ratio of means over 15 days is well
+defined, but a correlation over the same 15 points inside a single flood is
+not — 20% of run correlations come out negative — and nor is a ratio of
+standard deviations, 4.5% of which exceed 3. Rolling all three into one number
+produces a figure that moves for reasons that are not the model. The columns
+stay in the parquet so nothing is lost to a display decision.
 
 **No bias correction, global or local.** The app's `src/lib/bias/*` is
 deliberately not vendored, so it cannot be imported by accident.

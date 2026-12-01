@@ -304,29 +304,17 @@ const LAYERS = [
   note:"Excursions above the gauge's own 2-year level inside the archive window — what the gauge says happened, before any question of the forecast."},
 
  /* ---- the forecast. Only 10,611 gauges carry any of this. --------------- */
- {k:"d_kge", g:"Forecast", n:"KGE′: forecast minus its own control", kind:"div",
+
+ {k:"d_beta", g:"Forecast", n:"Volume ratio: forecast minus control", kind:"div",
   lo:-1, hi:1, mid:0, dec:2, scored:1, recommended:1,
-  note:"Blue: the forecast beats the same model driven by reanalysis on the same days. Red: it does worse. Differenced per run before the median, so whatever is wrong with the reach or the rating curve is in both terms and cancels — this is the least noisy per-gauge number here."},
+  note:"Each side is mean forecast ÷ mean observed over the run's days; this is the difference between them. Red means the weather forecast runs lower than the same model driven by reanalysis does on the same days — so the gap is the forecast's own contribution, not the model's standing bias."},
 
- {k:"d_beta", g:"Forecast", n:"Volume bias: forecast minus control", kind:"div",
-  lo:-1, hi:1, mid:0, dec:2, scored:1,
-  note:"Difference in KGE beta — the ratio of mean forecast to mean observed. Red means the forecast runs lower than the control does on the same days."},
 
- {k:"d_r", g:"Forecast", n:"Correlation: forecast minus control", kind:"div",
-  lo:-0.5, hi:0.5, mid:0, dec:2, scored:1,
-  note:"Difference in the correlation term. Positive means the weather forecast adds timing information the reanalysis run did not have."},
 
- {k:"fc_kge", g:"Forecast", n:"KGE′ of the forecast (raw)", kind:"div",
-  lo:-1, hi:1, mid:0, dec:2, scored:1, noisy:1,
-  note:"The forecast scored against the gauge, with nothing subtracted. Mostly a map of the gauge and the reach, not of the forecast — its spread across gauges is 3.2× the paired difference above. Use the difference layers to compare rivers."},
 
- {k:"retro_kge", g:"Forecast", n:"KGE′ of the control (retrospective)", kind:"div",
-  lo:-1, hi:1, mid:0, dec:2, scored:1, noisy:1,
-  note:"The same model driven by reanalysis instead of a weather forecast, on the same days. This is the ceiling a forecast could reach at this gauge."},
-
- {k:"fc_beta", g:"Forecast", n:"Volume bias of the forecast", kind:"div",
+ {k:"fc_beta", g:"Forecast", n:"Volume ratio of the forecast", kind:"div",
   lo:0, hi:2, mid:1, dec:2, scored:1, noisy:1,
-  note:"Mean forecast ÷ mean observed over the event. One is right; red is too low, blue too high. The centre is 1, not 0."},
+  note:"Mean forecast ÷ mean observed over the run's days. One is right; red is too low, blue too high, and the centre is 1 rather than 0. A ratio of means over 15 days is well defined — unlike a correlation or a variance ratio over the same 15 days, which is why those are not mapped."},
 
  {k:"crpss_by_lead", g:"Forecast", n:"CRPSS by lead day", kind:"div", axis:"lead",
   lo:-1, hi:1, mid:0, dec:2, scored:1,
@@ -727,16 +715,20 @@ async function showGauge(i){
       so treat a single gauge's score as an anecdote and the grouped summary as
       the result.</div>
       <dl class="kv">
-      ${row("KGE′ forecast", fmt(g.fc_kge))}
-      ${row("KGE′ control", fmt(g.retro_kge))}
-      ${row("Difference", fmt(g.d_kge))}
-      ${row("Volume bias (β)", fmt(g.fc_beta) + " vs " + fmt(g.retro_beta))}
-      ${row("Correlation (r)", fmt(g.fc_r) + " vs " + fmt(g.retro_r))}
+      ${row("Volume ratio, forecast", fmt(g.fc_beta))}
+      ${row("Volume ratio, control", fmt(g.retro_beta))}
+      ${row("Difference", fmt(g.d_beta))}
       ${row("Peak timing", fmt(g.peak_timing_h, 0, " h"))}
       </dl>
       <div class="hint">Every forecast number sits beside the same model driven by
       reanalysis on the same days. Quote them together: a miss the control also
-      makes is a model error, not a forecasting one.</div>`;
+      makes is a model error, not a forecasting one.<br><br>
+      KGE′, its correlation term and its variability term are computed and kept
+      in the parquet but are not shown. Each run covers at most 15 days — the
+      forecast horizon, not a record — and a correlation or a variance ratio
+      over 15 points inside one flood is mostly noise: 20% of the run
+      correlations come out negative. A ratio of means over the same 15 days is
+      fine, so that is what is reported.</div>`;
 
     html += spark(g.crpss_by_lead, "CRPSS by lead day", "lead day", "CRPSS",
       "Above the zero line the forecast beats the gauge's own seasonal climatology.",
