@@ -59,6 +59,12 @@ GAUGE_COLS = [
     "n_events_found", "n_events", "n_runs",
 ]
 # Columns only a scored gauge has. Sent for the `scored` subset only.
+GRID_COLS = [
+    "grid_pairs", "grid_crpss", "grid_rpss", "grid_spread_ratio",
+    "grid_bss_rp2", "grid_base_rp2", "grid_rank_below", "grid_rank_above",
+]
+GRID_ARRAYS = ["grid_crps_by_lead", "grid_crpss_by_lead", "grid_rpss_by_lead"]
+
 SCORE_COLS = [
     "fc_kge", "fc_r", "fc_beta", "fc_gamma", "fc_nse",
     "retro_kge", "retro_r", "retro_beta", "retro_gamma", "retro_nse",
@@ -106,6 +112,20 @@ def r4(x):
 def col(df, name):
     """One dataframe column as a JSON-safe list, every flavour of null as None."""
     return [r4(v) for v in df[name].tolist()]
+
+
+def aslist(row):
+    """A list column's value as a plain list, however pandas spelled its null.
+
+    A gauge with no comprehensive scores yields pd.NA rather than None here,
+    and pd.NA is not None and not iterable -- so the obvious `row or []` and
+    `row is not None` both fail on it.
+    """
+    if row is None:
+        return []
+    if hasattr(row, "__len__") and not isinstance(row, (str, bytes)):
+        return [r4(v) for v in row]
+    return [] if pd.isna(row) else [r4(row)]
 
 
 def boolcol(df, name):
@@ -193,17 +213,20 @@ def build_payload() -> bytes:
 
     # The forecast half, for the gauges that have one.
     pos = {int(g): i for i, g in enumerate(df.gid)}
+    have = set(con.execute(f"describe select * from read_parquet('{src}')")
+               .df().column_name)
+    gcols = [c for c in GRID_COLS if c in have]
+    garrs = [c for c in GRID_ARRAYS if c in have]
     sdf = con.execute(
-        f"select gid, {', '.join(SCORE_COLS + ARRAY_COLS_LEAD + ARRAY_COLS_LEVEL)} "
+        f"select gid, {', '.join(SCORE_COLS + ARRAY_COLS_LEAD + ARRAY_COLS_LEVEL + gcols + garrs)} "
         f"from read_parquet('{src}') where n_runs is not null order by gid"
     ).df()
     scored = [pos[int(g)] for g in sdf.gid]
     sc: dict[str, list] = {}
-    for c in SCORE_COLS:
+    for c in SCORE_COLS + gcols:
         sc[c] = col(sdf, c)
-    for c in ARRAY_COLS_LEAD + ARRAY_COLS_LEVEL:
-        sc[c] = [[r4(v) for v in (row if row is not None else [])]
-                 for row in sdf[c].tolist()]
+    for c in ARRAY_COLS_LEAD + ARRAY_COLS_LEVEL + garrs:
+        sc[c] = [aslist(row) for row in sdf[c].tolist()]
 
     payload = {
         "n": n,

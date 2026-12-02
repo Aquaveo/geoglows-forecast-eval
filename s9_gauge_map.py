@@ -60,11 +60,19 @@ from pathlib import Path as _Path
 
 _sys.path.insert(0, str(_Path(__file__).resolve().parent))
 
+import os
+
 import duckdb
 
 import config as C
 
 OUT_NAME = "gauge_map.parquet"
+
+# Scores from a COMPREHENSIVE run, if one exists. They live in their own run
+# directory -- the event run has the map, the grid run has these -- so the path
+# is named rather than assumed to sit beside everything else.
+GRID_SCORES = (_Path(os.environ["GAUGE_EVAL_GRID_SCORES"])
+               if os.environ.get("GAUGE_EVAL_GRID_SCORES") else None)
 META_NAME = "gauge_map.json"
 
 # Every gauge that can be drawn. No filter on river_status, on discharge, or on
@@ -300,6 +308,64 @@ def main() -> None:
         con.execute("create or replace table inv as "
                     "select null::bigint as gid where false")
 
+    # ---- comprehensive scores, if a grid run has produced any -------------
+    if GRID_SCORES and GRID_SCORES.exists():
+        con.execute(f"""
+            create or replace table grid as
+            with per as (
+              select gid, lead,
+                     n, crps, crps_ref, n_ref,
+                     rps, rps_n, rps_ref, rps_ref_n,
+                     sum_err2, sum_var,
+                     bs_n_rp2, bs_rp2, bs_sumo_rp2,
+                     rank_counts
+              from read_parquet('{GRID_SCORES}')
+            ),
+            lead_arr as (
+              select gid,
+                     list(case when n > 0 then crps/n end order by lead) as grid_crps_by_lead,
+                     list(case when n_ref > 0 then 1 - (crps/nullif(n,0))
+                          /nullif(crps_ref/nullif(n_ref,0),0) end order by lead)
+                       as grid_crpss_by_lead,
+                     list(case when rps_ref_n > 0 then 1 - (rps/nullif(rps_n,0))
+                          /nullif(rps_ref/nullif(rps_ref_n,0),0) end order by lead)
+                       as grid_rpss_by_lead
+              from per group by gid
+            ),
+            pooled as (
+              select gid,
+                     sum(n) as grid_pairs,
+                     1 - sum(crps)/nullif(sum(crps_ref),0) as grid_crpss,
+                     1 - sum(rps)/nullif(sum(rps_ref),0)  as grid_rpss,
+                     sqrt(sum(sum_var)/nullif(sum(n),0))
+                       / nullif(sqrt(sum(sum_err2)/nullif(sum(n),0)),0) as grid_spread_ratio,
+                     sum(bs_rp2)/nullif(sum(bs_n_rp2),0) as grid_bs_rp2,
+                     sum(bs_sumo_rp2)/nullif(sum(bs_n_rp2),0) as grid_base_rp2
+              from per group by gid
+            ),
+            ranks as (
+              select gid,
+                     sum(r[1])::double  / nullif(sum(tot),0) as grid_rank_below,
+                     sum(r[52])::double / nullif(sum(tot),0) as grid_rank_above
+              from (select gid, rank_counts as r, list_sum(rank_counts) as tot from per)
+              group by gid
+            )
+            select p.*, l.* exclude (gid), k.* exclude (gid),
+                   -- Brier skill against this gauge's OWN base rate, which is
+                   -- the only climatological reference a yes/no score has.
+                   case when p.grid_base_rp2 > 0 and p.grid_base_rp2 < 1
+                        then 1 - p.grid_bs_rp2
+                             / (p.grid_base_rp2 * (1 - p.grid_base_rp2)) end as grid_bss_rp2
+            from pooled p join lead_arr l using (gid) join ranks k using (gid)
+        """)
+        ng = con.execute("select count(*) from grid").fetchone()[0]
+        print(f"comprehensive scores joined for {ng:,} gauges from {GRID_SCORES}")
+    else:
+        con.execute("create or replace table grid as "
+                    "select null::bigint as gid where false")
+        if GRID_SCORES:
+            print(f"note: {GRID_SCORES} absent -- no comprehensive columns")
+
     arch_start, arch_end = _archive_window()
 
     out = C.OUT / OUT_NAME
@@ -344,7 +410,8 @@ def main() -> None:
             r.* exclude (gid),
             ld.* exclude (gid),
             lv.* exclude (gid),
-            c.* exclude (gid)
+            c.* exclude (gid),
+            gr.* exclude (gid)
           from universe u
           left join density d    on d.gid  = u.gid
           left join fit f        on f.gid  = u.gid
@@ -354,6 +421,7 @@ def main() -> None:
           left join agg_lead ld  on ld.gid = u.gid
           left join agg_level lv on lv.gid = u.gid
           left join agg_csi c    on c.gid  = u.gid
+          left join grid gr      on gr.gid = u.gid
         ) to '{out}' (format parquet)
     """)
 

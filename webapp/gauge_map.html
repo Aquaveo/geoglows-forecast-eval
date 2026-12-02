@@ -378,6 +378,43 @@ const LAYERS = [
   lo:0, hi:0.6, dec:2, scored:1,
   note:"Hits ÷ (hits + misses + false alarms). CSI depends on how often the event happens, so values are comparable only between gauges at the same return period."},
 
+ /* ---- the comprehensive run: every day, not just flood windows -------- *
+  * These come from the grid scorer, so unlike everything above them they are
+  * not restricted to flood windows. That changes what the numbers mean, not
+  * just how many there are: on an ordinary day the seasonal climatology is a
+  * STRONG opponent -- the river sits near its seasonal normal and the
+  * reference nails it -- where during a flood it is a weak one. An event-only
+  * skill score is flattered by a reference that does not know a flood is
+  * coming.
+  */
+ {k:"grid_crpss", g:"All days", n:"CRPSS, every day", kind:"div",
+  lo:-1, hi:1, mid:0, dec:2, scored:1, recommended:1,
+  note:"Continuous ranked probability skill against the gauge's own seasonal climatology, over every day it reported — not only its floods. Blue beats climatology, red loses to it. The median gauge sits near −0.5, so most rivers lose to their own seasonal normal on an ordinary day."},
+
+ {k:"grid_rpss", g:"All days", n:"RPSS, every day", kind:"div",
+  lo:-1, hi:1, mid:0, dec:2, scored:1,
+  note:"The same question over ordered return-period categories — below RP2, RP2–5, RP5–10, above RP10 — which charges a near miss less than a far one. The median gauge is POSITIVE here while CRPSS is negative: the forecast gets the category roughly right while getting the value wrong."},
+
+ {k:"grid_spread_ratio", g:"All days", n:"Spread ÷ error", kind:"div",
+  lo:0, hi:2, mid:1, dec:2, scored:1,
+  note:"Ensemble spread divided by the error of the ensemble mean. One is a well-dispersed ensemble; below one is over-confident. Fortin et al. (2014): spread must be the square root of mean variance, which is what this uses."},
+
+ {k:"grid_bss_rp2", g:"All days", n:"Brier skill at RP2", kind:"div",
+  lo:-1, hi:1, mid:0, dec:2, scored:1,
+  note:"Brier score against this gauge's own base rate — the only climatological reference a yes/no forecast has. Scored on every day, so the base rate is under 1%; on flood windows alone it would be near 50% and this would be a different question."},
+
+ {k:"grid_rank_above", g:"All days", n:"Observation above every member", kind:"seq",
+  pal:SEQ_WARM, lo:0, hi:0.6, pct:1, dec:2, scored:1,
+  note:"Share of days the observation exceeded all 51 members. A calibrated ensemble gives 1/52 = 1.9%. Read it with the layer below: together they say which way the ensemble misses, and the answer changes with the flow regime."},
+
+ {k:"grid_rank_below", g:"All days", n:"Observation below every member", kind:"seq",
+  pal:SEQ_WARM, lo:0, hi:0.6, pct:1, dec:2, scored:1,
+  note:"Share of days the observation fell below all 51 members — the model running high. On flood windows the opposite dominates, so the sign of the bias depends on the regime and neither sample sees both."},
+
+ {k:"grid_pairs", g:"All days", n:"Days scored", kind:"seq", pal:SEQ_BLUE,
+  lo:0, hi:3000, dec:0, scored:1,
+  note:"How many forecast–observation pairs this gauge contributes. Every skill score above rests on it; where it is small, the gauge is an anecdote."},
+
  {k:"n_events", g:"Forecast", n:"Floods actually scored", kind:"seq", pal:SEQ_BLUE,
   lo:0, hi:8, dec:0, scored:1,
   note:"How many of this gauge's floods this run scored. The median is 2 — read every forecast layer above with this one in mind."},
