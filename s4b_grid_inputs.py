@@ -57,6 +57,7 @@ HALF = 15                       # CLIMATOLOGY_WINDOW_DAYS in src/lib
 
 OBSERVED_GRID = "observed_grid.parquet"
 CLIMATOLOGY_Q = "climatology_q.parquet"
+GAUGES_GRID = "gauges_grid.parquet"
 
 ELIGIBLE = """
     select gid from g.locations
@@ -171,19 +172,81 @@ def write_climatology_quantiles(threads: int, batch_gauges: int) -> None:
     print(f"wrote {out}  ({n_rows:,} rows, {out.stat().st_size/1e6:,.0f} MB)")
 
 
+def _rp_expr(rp: float, mu: str = "mu", sd: str = "sd") -> str:
+    """Gumbel Type-I by method of moments -- character for character what
+    s1_inventory uses, so a threshold here and a threshold there are the same
+    number. Copied rather than imported because importing stage 1 would pull in
+    the whole event inventory for six columns."""
+    return f"-ln(-ln(1-1/{rp}))*{sd}*0.7797 + {mu} - 0.45*{sd}"
+
+
+def write_gauge_fits(threads: int) -> None:
+    """Each eligible gauge's own return levels, for the threshold scores.
+
+    Brier, reliability and the contingency family all need a level to be above
+    or below. The event pipeline fits only the gauges that had a flood, because
+    that is all it looks at; a comprehensive run scores gauges that never
+    flooded at all and still needs their levels to ask whether the forecast
+    correctly said nothing would happen.
+
+    `stddev_pop` matches the ddof=0 the TypeScript uses to mirror np.std, and
+    year() on the UTC timestamp matches annualMaxima()'s getUTCFullYear. Both
+    details decide which annual maximum lands in which year.
+    """
+    arch_start, _, _ = F.archive_bounds()
+    out = C.OUT / GAUGES_GRID
+    con = connect(threads)
+    rp_cols = ",\n               ".join(
+        f"{_rp_expr(float(rp))} as rp{rp}" for rp in C.RP_LEVELS)
+    t0 = time.time()
+    con.execute(f"""
+        copy (
+          with q as ({ELIGIBLE.format(start=arch_start.isoformat())}),
+          am as (
+            select m.gid,
+                   year(timestamp '1970-01-01' + to_seconds(m.time)) as yr,
+                   max(m.discharge) as amax
+            from g.measurements m semi join q on q.gid = m.gid
+            where m.discharge is not null
+            group by 1, 2
+          ),
+          fit as (
+            select gid, count(*) as nyears, min(yr) as first_yr, max(yr) as last_yr,
+                   avg(amax) as mu, stddev_pop(amax) as sd
+            from am group by gid
+            having count(*) >= {C.TIER_B_MIN_MAXIMA} and stddev_pop(amax) > 0
+          )
+          select gid, nyears, first_yr, last_yr, mu, sd,
+                 {rp_cols},
+                 case when nyears >= {C.TIER_A_MIN_MAXIMA} then 'A' else 'B' end as tier
+          from fit
+        ) to '{out}' (format parquet, compression zstd)
+    """)
+    n, a = con.execute(
+        f"select count(*), sum(case when tier='A' then 1 else 0 end) "
+        f"from read_parquet('{out}')").fetchone()
+    print(f"wrote {out}")
+    print(f"  {n:,} gauges fitted ({a:,} tier A, {n-a:,} tier B), "
+          f"{out.stat().st_size/1e6:,.0f} MB, {time.time()-t0:.0f}s")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--observed-only", action="store_true")
     ap.add_argument("--climatology-only", action="store_true")
+    ap.add_argument("--fits-only", action="store_true")
     ap.add_argument("--threads", type=int, default=4,
                     help="DuckDB threads; keep low while a fetch is running")
     ap.add_argument("--batch-gauges", type=int, default=400)
     args = ap.parse_args()
 
     C.ensure_out()
-    if not args.climatology_only:
+    only = args.observed_only or args.climatology_only or args.fits_only
+    if args.observed_only or not only:
         write_observed_grid(args.threads)
-    if not args.observed_only:
+    if args.fits_only or not only:
+        write_gauge_fits(args.threads)
+    if args.climatology_only or not only:
         write_climatology_quantiles(args.threads, args.batch_gauges)
 
 

@@ -56,6 +56,9 @@ N_RANK = C.N_MEMBERS + 1          # 52 bins for 51 members
 REF_GRID = 200                    # uniform probability points for the reference
 SCORES_GRID = "scores_grid.parquet"
 BOXES_GRID = "boxes_grid.parquet"
+RELIABILITY_GRID = "reliability_grid.parquet"
+BRIER_LEVELS = (2, 5, 10)      # return periods Brier is scored at
+PROB_BINS = 11                 # 0-0.1, ... 0.9-1.0, plus exactly 1.0
 
 
 def crps_batch(members: np.ndarray, obs: np.ndarray):
@@ -116,6 +119,20 @@ def load_climatology(path: _Path):
     return key[order], Q[order], interp_weights(levels)
 
 
+def load_thresholds(path: _Path):
+    """Each gauge's own return levels, for the threshold scores.
+
+    Gauge-specific on purpose. A fixed discharge would ask a different question
+    of every river; its own RP2 asks the same question everywhere.
+    """
+    t = pq.read_table(path)
+    gid = t.column("gid").to_numpy().astype("int64")
+    cols = np.stack([t.column(f"rp{rp}").to_numpy() for rp in BRIER_LEVELS],
+                    axis=1).astype("float64")
+    order = np.argsort(gid)
+    return gid[order], cols[order]
+
+
 def load_observed(path: _Path):
     """(gauge, day) -> observed discharge, sorted so lookup is a binary search."""
     t = pq.read_table(path)
@@ -134,6 +151,23 @@ def lookup(sorted_keys: np.ndarray, want: np.ndarray):
     pos_c = np.clip(pos, 0, max(sorted_keys.size - 1, 0))
     ok &= sorted_keys[pos_c] == want
     return pos_c, ok
+
+
+class Reliability:
+    """Pooled (lead, level, probability bin) -> count, events, summed forecast.
+
+    Pooled rather than per gauge. A reliability curve needs enough cases in
+    each probability bin to estimate a frequency, and one gauge contributes a
+    few hundred -- spread over eleven bins that is noise. 495 rows hold the
+    whole thing; per gauge it would be 24,000 times that and say less.
+    """
+
+    def __init__(self):
+        self.d: dict[tuple[int, int, int], list[float]] = {}
+
+    def add(self, lead, li, k, n, o, p):
+        r = self.d.setdefault((lead, li, k), [0.0, 0.0, 0.0])
+        r[0] += n; r[1] += o; r[2] += p
 
 
 class Boxes:
@@ -177,6 +211,8 @@ class Accum:
         self.key: dict[tuple[int, int], int] = {}
         self.rows: list[list[float]] = []
         self.rank: list[np.ndarray] = []
+        self.brier: list[np.ndarray] = []
+        self.rps: list[np.ndarray] = []
 
     def slot(self, gid: int, lead: int) -> int:
         k = (gid, lead)
@@ -187,7 +223,24 @@ class Accum:
             #  n crps crps_fair crps_ref mae spread err2 var obs fc n_ref
             self.rows.append([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
             self.rank.append(np.zeros(N_RANK, dtype="int64"))
+            # per level: n, sum (p-o)^2, sum p, sum o
+            self.brier.append(np.zeros((len(BRIER_LEVELS), 4), dtype="float64"))
+            self.rps.append(np.zeros(4, dtype="float64"))   # n, sum, n_ref, sum_ref
         return i
+
+    def add_rps(self, gids, lead, rps, rps_ref):
+        for j in range(gids.size):
+            r = self.rps[self.slot(int(gids[j]), lead)]
+            r[0] += 1; r[1] += rps[j]
+            if np.isfinite(rps_ref[j]):
+                r[2] += 1; r[3] += rps_ref[j]
+
+    def add_brier(self, gids, lead, li, p, o):
+        bs = (p - o) ** 2
+        for j in range(gids.size):
+            i = self.slot(int(gids[j]), lead)
+            b = self.brier[i][li]
+            b[0] += 1; b[1] += bs[j]; b[2] += p[j]; b[3] += o[j]
 
     def add_batch(self, gids, lead, crps, crps_fair, crps_ref, mae, spread,
                   err2, var, obs, fc, rank, has_ref):
@@ -204,7 +257,8 @@ class Accum:
 
 
 def score_file(path: str, acc: Accum, obs_key, obs_q, clim_key, clim_Q, wts,
-               rng, boxes=None) -> tuple[int, int]:
+               rng, boxes=None, thr_key=None, thr_val=None, rel=None
+               ) -> tuple[int, int]:
     lo_i, hi_i, w = wts
     date = dt.datetime.strptime(_Path(path).stem, "%Y%m%d").date()
     init_day = (date - EPOCH).days
@@ -243,6 +297,55 @@ def score_file(path: str, acc: Accum, obs_key, obs_q, clim_key, clim_Q, wts,
             ref = rows[:, lo_i] * (1.0 - w) + rows[:, hi_i] * w
             crps_ref[has_ref], _, _, _ = crps_batch(ref.astype("float64"),
                                                     y[has_ref])
+
+        # Brier, at each gauge's own return levels.
+        #
+        # p is the share of members above the level -- the forecast's own
+        # probability, with no calibration applied. o is what happened. The
+        # score is (p - o)^2, and binning p against o is what makes the
+        # reliability and resolution terms readable rather than just a total.
+        pt, okt = lookup(thr_key, gids[sel])
+        for li in range(len(BRIER_LEVELS)):
+            lv = np.where(okt, thr_val[pt, li], np.nan)
+            good_t = okt & np.isfinite(lv) & (lv > 0)
+            if not good_t.any():
+                continue
+            jj = np.nonzero(good_t)[0]
+            p = (M[jj] > lv[jj, None]).mean(axis=1)
+            o = (y[jj] > lv[jj]).astype("float64")
+            acc.add_brier(gids[sel][jj], lead, li, p, o)
+            b = np.minimum((p * 10).astype(int), PROB_BINS - 1)
+            for k in range(PROB_BINS):
+                mk = b == k
+                if mk.any():
+                    rel.add(lead, li, k, int(mk.sum()), float(o[mk].sum()),
+                            float(p[mk].sum()))
+
+        # RPS over the return-period categories: below RP2, RP2-RP5, RP5-RP10,
+        # above RP10. Brier asks one yes/no question at one level; RPS asks all
+        # of them at once and -- unlike Brier -- charges a near miss less than a
+        # far one, which is the property that matters when the categories are
+        # ordered. Three thresholds give three terms; the last category is
+        # whatever is left.
+        if thr_key is not None:
+            pt2, okt2 = lookup(thr_key, gids[sel])
+            lv = np.where(okt2[:, None], thr_val[pt2], np.nan)
+            useable = okt2 & np.isfinite(lv).all(axis=1) & (lv > 0).all(axis=1)
+            jj = np.nonzero(useable)[0]
+            if jj.size:
+                L = lv[jj]                                   # (k, 3)
+                Fm = (M[jj][:, :, None] <= L[:, None, :]).mean(axis=1)
+                Oo = (y[jj][:, None] <= L).astype("float64")
+                rps = ((Fm - Oo) ** 2).sum(axis=1)
+                # the same question put to climatology, from its quantiles
+                rps_ref = np.full(jj.size, np.nan)
+                hr = okc[sel][jj]
+                if hr.any():
+                    rows = clim_Q[pc[sel][jj][hr]].astype("float32")
+                    ref = rows[:, lo_i] * (1.0 - w) + rows[:, hi_i] * w
+                    Fc = (ref[:, :, None] <= L[hr][:, None, :]).mean(axis=1)
+                    rps_ref[hr] = ((Fc - Oo[hr]) ** 2).sum(axis=1)
+                acc.add_rps(gids[sel][jj], lead, rps, rps_ref)
 
         below = (M < y[:, None]).sum(axis=1)
         equal = (M == y[:, None]).sum(axis=1)
@@ -290,12 +393,22 @@ def main() -> None:
         files = files[: args.limit]
     print(f"scoring {len(files):,} init dates", flush=True)
 
+    thr_p = C.OUT / "gauges_grid.parquet"
+    thr_key = thr_val = None
+    if thr_p.exists():
+        thr_key, thr_val = load_thresholds(thr_p)
+        print(f"  {thr_key.size:,} gauge return-level fits", flush=True)
+    else:
+        print(f"note: {thr_p} absent -- no Brier, no reliability", flush=True)
+
+    rel = Reliability()
     acc = Accum()
     boxes = Boxes(args.box_lead, args.box_cap) if args.box_cap else None
     rng = np.random.default_rng(args.seed)
     scored = skipped = 0
     for n, f in enumerate(files, 1):
-        s, k = score_file(f, acc, obs_key, obs_q, clim_key, clim_Q, wts, rng, boxes)
+        s, k = score_file(f, acc, obs_key, obs_q, clim_key, clim_Q, wts, rng,
+                          boxes, thr_key, thr_val, rel)
         scored += s; skipped += k
         el = time.time() - t0
         print(f"  {n}/{len(files)}  {_Path(f).stem}  {scored:,} scored  "
@@ -320,6 +433,37 @@ def main() -> None:
           f"{len({k[0] for k in keys}):,} gauges")
     print(f"  {scored:,} forecast-observation pairs scored, {skipped:,} skipped")
     print(f"  {out.stat().st_size/1e6:,.1f} MB, {(time.time()-t0)/60:.1f} min")
+
+    if thr_key is not None:
+        ra = np.stack([acc.rps[acc.key[k]] for k in keys])
+        for nm, col in (("rps_n", ra[:, 0]), ("rps", ra[:, 1]),
+                        ("rps_ref_n", ra[:, 2]), ("rps_ref", ra[:, 3])):
+            tbl = tbl.append_column(nm, pa.array(col))
+        bcols = {}
+        for li, rp in enumerate(BRIER_LEVELS):
+            arr = np.stack([acc.brier[acc.key[k]][li] for k in keys])
+            bcols[f"bs_n_rp{rp}"] = pa.array(arr[:, 0])
+            bcols[f"bs_rp{rp}"] = pa.array(arr[:, 1])
+            bcols[f"bs_sump_rp{rp}"] = pa.array(arr[:, 2])
+            bcols[f"bs_sumo_rp{rp}"] = pa.array(arr[:, 3])
+        tbl = tbl.append_column("_", pa.array([0] * tbl.num_rows)).drop(["_"])
+        for nm, col in bcols.items():
+            tbl = tbl.append_column(nm, col)
+        pq.write_table(tbl, out, compression="zstd")
+
+        rk = sorted(rel.d)
+        rp_of = {i: rp for i, rp in enumerate(BRIER_LEVELS)}
+        rt = pa.Table.from_pydict({
+            "lead": pa.array([k[0] for k in rk], pa.int8()),
+            "level": pa.array([rp_of[k[1]] for k in rk], pa.int16()),
+            "bin": pa.array([k[2] for k in rk], pa.int8()),
+            "n": pa.array([rel.d[k][0] for k in rk]),
+            "events": pa.array([rel.d[k][1] for k in rk]),
+            "sum_p": pa.array([rel.d[k][2] for k in rk]),
+        })
+        rp_out = C.OUT / RELIABILITY_GRID
+        pq.write_table(rt, rp_out, compression="zstd")
+        print(f"wrote {rp_out}  ({rt.num_rows:,} (lead, level, bin) rows)")
 
     if boxes is not None and boxes.gid:
         bq = np.array(boxes.q, dtype="float32")
