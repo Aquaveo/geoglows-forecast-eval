@@ -57,6 +57,7 @@ REF_GRID = 200                    # uniform probability points for the reference
 SCORES_GRID = "scores_grid.parquet"
 BOXES_GRID = "boxes_grid.parquet"
 RELIABILITY_GRID = "reliability_grid.parquet"
+PER_INIT_DIR = "per_init"      # one small parquet per init date
 BRIER_LEVELS = (2, 5, 10)      # return periods Brier is scored at
 PROB_BINS = 11                 # 0-0.1, ... 0.9-1.0, plus exactly 1.0
 
@@ -256,9 +257,73 @@ class Accum:
             self.rank[i][int(rank[j])] += 1
 
 
+class PerInit:
+    """Every pair this init date produced, kept before it is summed away.
+
+    WHY THIS EXISTS. The main accumulator keys on (gauge, lead) and adds each
+    init date into it, which is what makes a partial run a smaller sample
+    rather than a wrong answer -- but it destroys the init axis, and with it
+    any question of the form "is the model better in some seasons than
+    others?" or "has it drifted over two years?".
+
+    Within ONE date each (gauge, lead) occurs exactly once, so nothing has to
+    be accumulated here: the per-pair values ARE the rows. One file per date
+    keeps it additive and resumable the same way the extracts are -- a date
+    that was never scored simply has no file.
+
+    Cost: about 320k rows per date, ~4 MB compressed, ~900 MB for all 229.
+    Against 113 GB of extracts that is free.
+
+    A NOTE ON SEASON. Do not read these by calendar month alone: July is high
+    water in Bangladesh and low water in Chile, so a global month average mixes
+    opposite regimes. Label each row by the gauge's own climatological
+    percentile for its target day-of-year instead -- the climatology that
+    produced crps_ref is already keyed that way.
+    """
+
+    __slots__ = ("gid", "lead", "crps", "crps_ref", "rps", "rps_ref",
+                 "obs", "fc")
+
+    def __init__(self):
+        for f in self.__slots__:
+            setattr(self, f, [])
+
+    def add(self, gids, lead, crps, crps_ref, obs, fc, has_ref):
+        n = gids.size
+        self.gid.append(gids.astype("int64"))
+        self.lead.append(np.full(n, lead, dtype="int8"))
+        self.crps.append(crps.astype("float32"))
+        self.crps_ref.append(np.where(has_ref, crps_ref, np.nan).astype("float32"))
+        self.obs.append(obs.astype("float32"))
+        self.fc.append(fc.astype("float32"))
+
+    def add_rps(self, lead, idx, rps, rps_ref, n_total):
+        """RPS covers a subset of the pairs, so it is scattered back by index."""
+        a = np.full(n_total, np.nan, dtype="float32")
+        b = np.full(n_total, np.nan, dtype="float32")
+        a[idx] = rps
+        b[idx] = rps_ref
+        self.rps.append(a)
+        self.rps_ref.append(b)
+
+    def pad_rps(self, n_total):
+        self.rps.append(np.full(n_total, np.nan, dtype="float32"))
+        self.rps_ref.append(np.full(n_total, np.nan, dtype="float32"))
+
+    def write(self, out_dir, stem) -> int:
+        import pyarrow as pa
+        if not self.gid:
+            return 0
+        cols = {f: np.concatenate(getattr(self, f)) for f in self.__slots__}
+        out_dir.mkdir(parents=True, exist_ok=True)
+        pq.write_table(pa.table(cols), out_dir / f"{stem}.parquet",
+                       compression="zstd")
+        return len(cols["gid"])
+
+
 def score_file(path: str, acc: Accum, obs_key, obs_q, clim_key, clim_Q, wts,
-               rng, boxes=None, thr_key=None, thr_val=None, rel=None
-               ) -> tuple[int, int]:
+               rng, boxes=None, thr_key=None, thr_val=None, rel=None,
+               per=None) -> tuple[int, int]:
     lo_i, hi_i, w = wts
     date = dt.datetime.strptime(_Path(path).stem, "%Y%m%d").date()
     init_day = (date - EPOCH).days
@@ -346,6 +411,12 @@ def score_file(path: str, acc: Accum, obs_key, obs_q, clim_key, clim_Q, wts,
                     Fc = (ref[:, :, None] <= L[hr][:, None, :]).mean(axis=1)
                     rps_ref[hr] = ((Fc - Oo[hr]) ** 2).sum(axis=1)
                 acc.add_rps(gids[sel][jj], lead, rps, rps_ref)
+                if per is not None:
+                    per.add_rps(lead, jj, rps, rps_ref, sel.size)
+            elif per is not None:
+                per.pad_rps(sel.size)
+        elif per is not None:
+            per.pad_rps(sel.size)
 
         below = (M < y[:, None]).sum(axis=1)
         equal = (M == y[:, None]).sum(axis=1)
@@ -355,6 +426,8 @@ def score_file(path: str, acc: Accum, obs_key, obs_q, clim_key, clim_Q, wts,
         var = M.var(axis=1, ddof=1)
         acc.add_batch(gids[sel], lead, crps, crps_fair, crps_ref, mae, spread,
                       (fc - y) ** 2, var, y, fc, rank, has_ref)
+        if per is not None:
+            per.add(gids[sel], lead, crps, crps_ref, y, fc, has_ref)
         if boxes is not None and lead == boxes.lead:
             # Five numbers an ensemble can be drawn with, against the truth.
             qs = np.percentile(M, [0, 20, 50, 80, 100], axis=1)
@@ -371,6 +444,10 @@ def main() -> None:
                     help="lead day whose per-case ensembles are kept for the panel")
     ap.add_argument("--box-cap", type=int, default=60,
                     help="max cases kept per gauge; 0 disables the capture")
+    ap.add_argument("--per-init", action="store_true", default=True,
+                    help="also write one parquet per init date, keeping the "
+                         "init axis the main accumulator sums away")
+    ap.add_argument("--no-per-init", dest="per_init", action="store_false")
     args = ap.parse_args()
 
     C.ensure_out()
@@ -407,8 +484,11 @@ def main() -> None:
     rng = np.random.default_rng(args.seed)
     scored = skipped = 0
     for n, f in enumerate(files, 1):
+        per = PerInit() if args.per_init else None
         s, k = score_file(f, acc, obs_key, obs_q, clim_key, clim_Q, wts, rng,
-                          boxes, thr_key, thr_val, rel)
+                          boxes, thr_key, thr_val, rel, per)
+        if per is not None:
+            per.write(C.OUT / PER_INIT_DIR, _Path(f).stem)
         scored += s; skipped += k
         el = time.time() - t0
         print(f"  {n}/{len(files)}  {_Path(f).stem}  {scored:,} scored  "
@@ -449,6 +529,16 @@ def main() -> None:
         tbl = tbl.append_column("_", pa.array([0] * tbl.num_rows)).drop(["_"])
         for nm, col in bcols.items():
             tbl = tbl.append_column(nm, col)
+        # WHICH DATES THIS RESTS ON, recorded in the file itself.
+        # Without it the reader has to infer the sample from max(n) and guess
+        # the calendar span, and a page that cannot state its own sample will
+        # eventually overstate it -- which is exactly what happened once.
+        stems = sorted(_Path(f).stem for f in files)
+        tbl = tbl.replace_schema_metadata({
+            b"inits": str(len(stems)).encode(),
+            b"first_init": (stems[0] if stems else "").encode(),
+            b"last_init": (stems[-1] if stems else "").encode(),
+        })
         pq.write_table(tbl, out, compression="zstd")
 
         rk = sorted(rel.d)
