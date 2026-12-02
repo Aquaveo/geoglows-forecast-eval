@@ -29,6 +29,8 @@ STAGES = {
     "sim-rp": "stage 2b - the model's own return periods",
     "plan": "stage 3 - which (chunk, date) pairs to fetch",
     "plan-all": "stage 3b - EVERY eligible gauge, every grid date",
+    "grid-inputs": "stage 4b - observations and climatology for a grid run",
+    "score-grid": "stage 5c - stream the grid extracts into accumulators",
     "extract": "stage 4 - fetch and extract (the expensive one)",
     "climatology": "stage 4b - seasonal reference record for RPSS/CRPSS",
     "assemble": "stage 5a - bundle events for the scorer",
@@ -81,7 +83,8 @@ def main() -> None:
 
     mod = {
         "inventory": "s1_inventory", "index": "s2_index", "sim-rp": "s2b_sim_rp",
-        "plan": "s3_plan", "plan-all": "s3b_plan_all", "extract": "s4_extract", "assemble": "s5_assemble",
+        "plan": "s3_plan", "plan-all": "s3b_plan_all",
+        "grid-inputs": "s4b_grid_inputs", "score-grid": "s5c_score_grid", "extract": "s4_extract", "assemble": "s5_assemble",
         "score": "s5_score", "rollup": "s6_rollup", "retro": "s7_retro",
         "report": "s8_report", "gauge-map": "s9_gauge_map",
     }.get(stage)

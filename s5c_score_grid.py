@@ -1,0 +1,282 @@
+"""Stage 5c -- score a comprehensive run by STREAMING, not by bundling.
+
+The event scorer hands Node a bundle per flood and gets a record per flood
+back. That shape does not survive here: a grid row carries `eid = -1` because
+there is no event, and 5.3 million reach-inits will not fit in bundles anyway.
+
+So this reads one init date at a time, scores it, adds to running totals, and
+drops the forecasts. What persists is the ACCUMULATORS, which are a few tens of
+MB for the whole archive, rather than the forecasts, which are 131 GB.
+
+Everything here is additive on purpose. CRPS, its climatological reference, the
+rank counts, the spread and error sums -- each is a sum over scored days, so a
+partial run is a smaller sample of the same quantity rather than a wrong one.
+That is what lets this run against the dates already on disk while the rest are
+still downloading.
+
+WHAT IS AND IS NOT IN THIS VERSION
+
+In: CRPS, the fair (ensemble-size corrected) CRPS, the climatological CRPS
+behind CRPSS, the rank histogram, ensemble spread against error, and the plain
+error terms. None of these needs a return-period threshold.
+
+Out, for now: Brier, reliability and ROC. Those need each gauge's own return
+levels, and the Gumbel fit currently exists only for the gauges that had a
+flood event. Fitting the wider set is its own step; the accumulators here leave
+room for it rather than pretending it is done.
+
+THE REFERENCE IS A QUANTILE FUNCTION, NOT A SAMPLE
+
+`climatology_q.parquet` stores 18 tail-weighted quantiles per (gauge, day of
+year). To score against it, the quantile function is resampled onto a uniform
+probability grid and treated as an equally weighted ensemble. Uniform spacing
+matters: the stored levels are deliberately NOT uniform, so using them directly
+as a sample would weight the tails as heavily as the middle and understate the
+reference's CRPS -- which would flatter every skill score computed from it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import glob
+import time
+
+import numpy as np
+import pyarrow.parquet as pq
+
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parent))
+
+import config as C
+
+EPOCH = dt.date(1970, 1, 1)
+N_RANK = C.N_MEMBERS + 1          # 52 bins for 51 members
+REF_GRID = 200                    # uniform probability points for the reference
+SCORES_GRID = "scores_grid.parquet"
+
+
+def crps_batch(members: np.ndarray, obs: np.ndarray):
+    """CRPS for a BATCH of ensembles at once. members (n, m), obs (n,).
+
+    Vectorised deliberately. The scalar version ran a Python loop over every
+    (reach, lead) pair -- 350,000 sorts per init date, 229 dates -- and the
+    reference interpolation inside it was worse. This does fifteen array
+    operations per date instead.
+
+    CRPS = mean|x_i - y| - (1/2m^2) sum_ij |x_i - x_j|, with the second term
+    from the sorted-order identity so it is O(m log m), not O(m^2). The fair
+    estimator divides by m(m-1) instead of m^2, removing the bias that shrinks
+    with ensemble size -- which is what makes a 51-member score comparable with
+    the 11-member re-forecasts.
+    """
+    n, m = members.shape
+    mae = np.abs(members - obs[:, None]).mean(axis=1)
+    x = np.sort(members, axis=1)
+    i = np.arange(1, m + 1, dtype="float64")
+    pair = 2.0 * (x * (2.0 * i - m - 1.0)).sum(axis=1)
+    spread = pair / (m * m)
+    return mae - 0.5 * spread, mae - 0.5 * pair / (m * (m - 1)), spread, mae
+
+
+def interp_weights(levels: np.ndarray):
+    """Where each uniform probability point falls between the stored levels.
+
+    Computed once. The stored levels are tail-weighted and NOT uniform, so
+    treating them as an equally weighted sample understates the reference's
+    CRPS by about 10% -- measured -- and every skill score built on it would be
+    flattered by the same amount. Resampling onto a uniform grid in probability
+    is what makes the reference mean what it claims to.
+    """
+    p = (np.arange(REF_GRID) + 0.5) / REF_GRID * 100.0
+    hi = np.clip(np.searchsorted(levels, p, side="left"), 1, levels.size - 1)
+    lo = hi - 1
+    w = (p - levels[lo]) / (levels[hi] - levels[lo])
+    return lo, hi, w.astype("float32")
+
+
+def load_climatology(path: _Path):
+    """(gauge, day-of-year) -> the stored quantiles, sorted for lookup.
+
+    Kept as quantiles in memory (~650 MB) rather than pre-resampled to the
+    uniform grid, which would be 200 floats a row and need 7 GB. The resample
+    happens per batch, on only the rows a date actually scores.
+    """
+    t = pq.read_table(path)
+    levels = np.array([float(x) for x in
+                       t.schema.metadata[b"levels"].decode().split(",")])
+    qcols = [c for c in t.column_names if c.startswith("q")]
+    gid = t.column("gid").to_numpy().astype("int64")
+    doy = t.column("doy").to_numpy().astype("int64")
+    Q = np.stack([t.column(c).to_numpy() for c in qcols], axis=1).astype("float32")
+    key = gid * 1000 + doy
+    order = np.argsort(key)
+    return key[order], Q[order], interp_weights(levels)
+
+
+def load_observed(path: _Path):
+    """(gauge, day) -> observed discharge, sorted so lookup is a binary search."""
+    t = pq.read_table(path)
+    gid = t.column("gid").to_numpy().astype("int64")
+    day = t.column("day").to_numpy().astype("int64")
+    q = t.column("discharge").to_numpy().astype("float64")
+    key = gid * 100000 + day
+    order = np.argsort(key)
+    return key[order], q[order]
+
+
+def lookup(sorted_keys: np.ndarray, want: np.ndarray):
+    """Positions of `want` in a sorted key array, plus a found/not-found mask."""
+    pos = np.searchsorted(sorted_keys, want)
+    ok = pos < sorted_keys.size
+    pos_c = np.clip(pos, 0, max(sorted_keys.size - 1, 0))
+    ok &= sorted_keys[pos_c] == want
+    return pos_c, ok
+
+
+class Accum:
+    """Per (gauge, lead) running totals. Additive, so partial runs are valid."""
+
+    def __init__(self):
+        self.key: dict[tuple[int, int], int] = {}
+        self.rows: list[list[float]] = []
+        self.rank: list[np.ndarray] = []
+
+    def slot(self, gid: int, lead: int) -> int:
+        k = (gid, lead)
+        i = self.key.get(k)
+        if i is None:
+            i = len(self.rows)
+            self.key[k] = i
+            #  n crps crps_fair crps_ref mae spread err2 var obs fc n_ref
+            self.rows.append([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+            self.rank.append(np.zeros(N_RANK, dtype="int64"))
+        return i
+
+    def add_batch(self, gids, lead, crps, crps_fair, crps_ref, mae, spread,
+                  err2, var, obs, fc, rank, has_ref):
+        for j in range(gids.size):
+            i = self.slot(int(gids[j]), lead)
+            r = self.rows[i]
+            r[0] += 1
+            r[1] += float(crps[j]); r[2] += float(crps_fair[j])
+            r[3] += float(crps_ref[j]); r[10] += int(has_ref[j])
+            r[4] += float(mae[j]); r[5] += float(spread[j])
+            r[6] += float(err2[j]); r[7] += float(var[j])
+            r[8] += float(obs[j]); r[9] += float(fc[j])
+            self.rank[i][int(rank[j])] += 1
+
+
+def score_file(path: str, acc: Accum, obs_key, obs_q, clim_key, clim_Q, wts,
+               rng) -> tuple[int, int]:
+    lo_i, hi_i, w = wts
+    date = dt.datetime.strptime(_Path(path).stem, "%Y%m%d").date()
+    init_day = (date - EPOCH).days
+    z = np.load(path)
+    q, gids = z["q"], z["gid"].astype("int64")
+    if q.size == 0:
+        return 0, 0
+    # 120 three-hourly steps -> 15 daily values, median of each 8. That is what
+    # `assemble --summary median` does and what the app does.
+    daily = np.nanmedian(q.reshape(q.shape[0], C.N_MEMBERS, 15, 8), axis=3)
+
+    scored = skipped = 0
+    for lead in range(15):
+        target = init_day + lead
+        po, oko = lookup(obs_key, gids * 100000 + target)
+        doy = (EPOCH + dt.timedelta(days=int(target))).timetuple().tm_yday
+        pc, okc = lookup(clim_key, gids * 1000 + doy)
+
+        mem = daily[:, :, lead].astype("float64")
+        good = oko & np.isfinite(mem).all(axis=1)
+        y_all = np.where(oko, obs_q[po], np.nan)
+        good &= np.isfinite(y_all)
+        sel = np.nonzero(good)[0]
+        skipped += int(oko.sum() - sel.size)
+        if sel.size == 0:
+            continue
+
+        M, y = mem[sel], y_all[sel]
+        crps, crps_fair, spread, mae = crps_batch(M, y)
+
+        # Reference: resample this batch's quantiles onto the uniform p grid.
+        crps_ref = np.zeros(sel.size)
+        has_ref = okc[sel]
+        if has_ref.any():
+            rows = clim_Q[pc[sel][has_ref]].astype("float32")
+            ref = rows[:, lo_i] * (1.0 - w) + rows[:, hi_i] * w
+            crps_ref[has_ref], _, _, _ = crps_batch(ref.astype("float64"),
+                                                    y[has_ref])
+
+        below = (M < y[:, None]).sum(axis=1)
+        equal = (M == y[:, None]).sum(axis=1)
+        rank = below + np.where(equal > 0,
+                                rng.integers(0, np.maximum(equal, 1) + 1), 0)
+        fc = M.mean(axis=1)
+        var = M.var(axis=1, ddof=1)
+        acc.add_batch(gids[sel], lead, crps, crps_fair, crps_ref, mae, spread,
+                      (fc - y) ** 2, var, y, fc, rank, has_ref)
+        scored += sel.size
+    return scored, skipped
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--limit", type=int, default=0, help="score only N dates")
+    ap.add_argument("--seed", type=int, default=0)
+    args = ap.parse_args()
+
+    C.ensure_out()
+    obs_p = C.OUT / "observed_grid.parquet"
+    clim_p = C.OUT / "climatology_q.parquet"
+    for p in (obs_p, clim_p):
+        if not p.exists():
+            raise SystemExit(f"missing {p} -- run `run.py grid-inputs` first")
+
+    t0 = time.time()
+    print("loading observations ...", flush=True)
+    obs_key, obs_q = load_observed(obs_p)
+    print(f"  {obs_key.size:,} gauge-days   {time.time()-t0:.0f}s", flush=True)
+    print("loading climatology ...", flush=True)
+    clim_key, clim_Q, wts = load_climatology(clim_p)
+    print(f"  {clim_key.size:,} references   {time.time()-t0:.0f}s", flush=True)
+
+    files = sorted(glob.glob(str(C.EXTRACTS / "*.npz")))
+    if args.limit:
+        files = files[: args.limit]
+    print(f"scoring {len(files):,} init dates", flush=True)
+
+    acc = Accum()
+    rng = np.random.default_rng(args.seed)
+    scored = skipped = 0
+    for n, f in enumerate(files, 1):
+        s, k = score_file(f, acc, obs_key, obs_q, clim_key, clim_Q, wts, rng)
+        scored += s; skipped += k
+        el = time.time() - t0
+        print(f"  {n}/{len(files)}  {_Path(f).stem}  {scored:,} scored  "
+              f"{el/60:.1f} min  eta {(len(files)-n)*el/n/60:.1f} min", flush=True)
+
+    import pyarrow as pa
+    keys = sorted(acc.key, key=lambda k: acc.key[k])
+    cols = list(zip(*acc.rows))
+    names = ["n", "crps", "crps_fair", "crps_ref", "mae", "spread",
+             "sum_err2", "sum_var", "sum_obs", "sum_fc", "n_ref"]
+    tbl = pa.Table.from_pydict({
+        "gid": pa.array([k[0] for k in keys], pa.int64()),
+        "lead": pa.array([k[1] for k in keys], pa.int8()),
+        **{nm: pa.array(c) for nm, c in zip(names, cols)},
+        "rank_counts": pa.array([r.tolist() for r in acc.rank],
+                                pa.list_(pa.int64())),
+    })
+    out = C.OUT / SCORES_GRID
+    pq.write_table(tbl, out, compression="zstd")
+    print(f"\nwrote {out}")
+    print(f"  {tbl.num_rows:,} (gauge, lead) rows over "
+          f"{len({k[0] for k in keys}):,} gauges")
+    print(f"  {scored:,} forecast-observation pairs scored, {skipped:,} skipped")
+    print(f"  {out.stat().st_size/1e6:,.1f} MB, {(time.time()-t0)/60:.1f} min")
+
+
+if __name__ == "__main__":
+    main()
