@@ -52,6 +52,14 @@ BASEMAP_CACHE = C.OUT / "basemap_world.json"
 # so it is named separately rather than assumed to sit beside everything else.
 BOXES = Path(os.environ.get("GAUGE_EVAL_BOXES", str(C.OUT / "boxes_grid.parquet")))
 
+# The same applies to the two tables behind the overview page. They are
+# written by the grid scorer, beside the boxes, and the map's own run
+# directory is usually somewhere else entirely.
+GRID_DIR = Path(os.environ.get("GAUGE_EVAL_GRID_DIR", str(BOXES.parent)))
+RELIABILITY = GRID_DIR / "reliability_grid.parquet"
+SCORES_GRID = GRID_DIR / "scores_grid.parquet"
+
+
 # Columns every gauge has. Sent for all n rows.
 GAUGE_COLS = [
     "lat", "lon", "span_years", "completeness", "days_since_last",
@@ -217,9 +225,20 @@ def build_payload() -> bytes:
                .df().column_name)
     gcols = [c for c in GRID_COLS if c in have]
     garrs = [c for c in GRID_ARRAYS if c in have]
+    # A gauge is in the forecast half if EITHER half of the pipeline scored it.
+    #
+    # This used to read `where n_runs is not null`, which is the event run's
+    # predicate, and that silently dropped the 11,538 gauges the comprehensive
+    # run scored on every day but which never flooded. Those are exactly the
+    # gauges the all-days layers exist to show -- a model that correctly says
+    # "no flood" is the other half of the result -- so the map was reporting
+    # the intersection of the two runs while labelling it the whole.
+    where = "n_runs is not null"
+    if "grid_pairs" in have:
+        where += " or grid_pairs is not null"
     sdf = con.execute(
         f"select gid, {', '.join(SCORE_COLS + ARRAY_COLS_LEAD + ARRAY_COLS_LEVEL + gcols + garrs)} "
-        f"from read_parquet('{src}') where n_runs is not null order by gid"
+        f"from read_parquet('{src}') where {where} order by gid"
     ).df()
     scored = [pos[int(g)] for g in sdf.gid]
     sc: dict[str, list] = {}
@@ -228,8 +247,14 @@ def build_payload() -> bytes:
     for c in ARRAY_COLS_LEAD + ARRAY_COLS_LEVEL + garrs:
         sc[c] = [aslist(row) for row in sdf[c].tolist()]
 
+    # n_runs lives in the main frame, not the score frame -- it is a gauge fact
+    n_event = int(df["n_runs"].notna().sum())
+    n_grid = int(sdf["grid_pairs"].notna().sum()) if "grid_pairs" in sdf else 0
+
     payload = {
         "n": n,
+        "n_event_scored": n_event,
+        "n_grid_scored": n_grid,
         "meta": _meta,
         "cols": cols,
         "enums": enums,
@@ -239,7 +264,8 @@ def build_payload() -> bytes:
     }
     raw = json.dumps(payload, allow_nan=False).encode()
     gz = gzip.compress(raw, 6)
-    print(f"payload: {n:,} gauges, {len(scored):,} scored  "
+    print(f"payload: {n:,} gauges, {len(scored):,} scored "
+          f"({n_event:,} with a flood, {n_grid:,} on every day)  "
           f"({len(raw)/1e6:.1f} MB raw, {len(gz)/1e6:.1f} MB gzipped)")
     return gz
 
@@ -264,6 +290,206 @@ def gauge_boxes(gid: int) -> dict:
         "lead": lead,
         "cases": [[r4(v) for v in row] for row in df.itertuples(index=False)],
     }
+
+
+# Counts are counts. r4 rounds to four significant figures, which turns
+# 1,917,252 forecast-observation pairs into 1,917,000 -- fine for a score,
+# wrong for the sample size the reader uses to judge it.
+COUNTS = {"gauges", "pairs", "n", "events", "bss_n", "flooded", "rpss_trivial",
+          "lead", "n_ref", "rps_n"}
+
+
+def keep(name, v):
+    if name in COUNTS:
+        return None if v is None or pd.isna(v) else int(v)
+    return r4(v)
+
+
+_overview: dict | None = None
+
+
+def overview() -> dict:
+    """The whole comprehensive run on one page: skill by lead, calibration, bias.
+
+    Three things here are deliberate and each one changes what the page says.
+
+    POOLED AND MEDIAN ARE BOTH REPORTED, ALWAYS TOGETHER. Pooling sums raw
+    scores across gauges, so one river carrying a thousand cumecs outweighs a
+    hundred small ones; the pooled CRPSS and the median gauge's CRPSS differ by
+    a full point, and RPSS disagrees about the SIGN (-2.40 pooled, +0.73
+    median). Neither is wrong -- they answer "how much error is there in total"
+    and "how does a typical gauge do" -- but quoting one alone is how you get a
+    headline that reverses under re-reading.
+
+    THE RANK HISTOGRAM AND THE RELIABILITY CURVE ARE POOLED WITHOUT APOLOGY.
+    Both are counts of dimensionless outcomes -- which rank, which probability
+    bin -- so adding them across gauges is addition of like things, unlike
+    adding cumecs of CRPS. The caveat that remains is that pooling gauges with
+    different base rates inflates the uncertainty term, which the page says.
+
+    EVERY NUMBER IS A SUM OVER WHATEVER DATES HAVE BEEN SCORED. The
+    accumulators are additive, so a partial archive gives a smaller sample
+    rather than a wrong answer -- but a smaller one, and `pairs` is how the
+    reader tells which.
+    """
+    global _overview
+    if _overview is not None:
+        return _overview
+    if not SCORES_GRID.exists():
+        return {"ok": False, "why": f"no {SCORES_GRID.name} -- run score-grid first"}
+
+    con = duckdb.connect()
+    con.execute(f"pragma threads={C.DUCKDB_THREADS}")
+    f = f"read_parquet('{SCORES_GRID}')"
+
+    # -- skill by lead, pooled and per-gauge-median side by side -----------
+    by_lead = con.execute(f"""
+        select lead,
+               count(*)                                        as gauges,
+               sum(n)                                          as pairs,
+               sum(crps)      / nullif(sum(n), 0)               as crps,
+               sum(crps_fair) / nullif(sum(n), 0)               as crps_fair,
+               sum(crps_ref)  / nullif(sum(n_ref), 0)           as crps_ref,
+               1 - sum(crps)      / nullif(sum(crps_ref), 0)    as crpss,
+               1 - sum(crps_fair) / nullif(sum(crps_ref), 0)    as crpss_fair,
+               1 - sum(rps)       / nullif(sum(rps_ref), 0)     as rpss,
+               sqrt(sum(sum_err2) / nullif(sum(n), 0))          as rmse,
+               sqrt(sum(sum_var)  / nullif(sum(n), 0))          as spread,
+               sqrt(sum(sum_var)  / nullif(sum(n), 0))
+                 / nullif(sqrt(sum(sum_err2) / nullif(sum(n), 0)), 0)
+                                                               as spread_ratio,
+               median(case when n_ref > 0
+                           then 1 - (crps / nullif(n, 0))
+                                  / nullif(crps_ref / nullif(n_ref, 0), 0) end)
+                                                               as crpss_med,
+               median(case when rps_ref_n > 0
+                           then 1 - (rps / nullif(rps_n, 0))
+                                  / nullif(rps_ref / nullif(rps_ref_n, 0), 0) end)
+                                                               as rpss_med,
+               -- and the same conditioned on a gauge that actually exceeded
+               -- RP2 at this lead, because the unconditional median is a
+               -- mass of 1.0s from gauges where nothing happened
+               median(case when bs_sumo_rp2 > 0 and rps_ref_n > 0
+                           then 1 - (rps / nullif(rps_n, 0))
+                                  / nullif(rps_ref / nullif(rps_ref_n, 0), 0) end)
+                                                               as rpss_med_wet,
+               count(case when bs_sumo_rp2 > 0 then 1 end)     as flooded,
+               median(case when sum_err2 > 0
+                           then sqrt(sum_var / nullif(n, 0))
+                                  / nullif(sqrt(sum_err2 / nullif(n, 0)), 0) end)
+                                                               as sr_med
+        from {f} group by lead order by lead""").df()
+
+    # -- the headline, each score computed per gauge first then pooled -----
+    head = con.execute(f"""
+        with per as (
+          select gid,
+                 sum(n) as n,
+                 1 - sum(crps)/nullif(sum(crps_ref),0) as crpss,
+                 1 - sum(rps)/nullif(sum(rps_ref),0)   as rpss,
+                 sqrt(sum(sum_var)/nullif(sum(n),0))
+                   / nullif(sqrt(sum(sum_err2)/nullif(sum(n),0)),0) as sr,
+                 sum(bs_rp2)/nullif(sum(bs_n_rp2),0)     as bs,
+                 sum(bs_sumo_rp2)/nullif(sum(bs_n_rp2),0) as base,
+                 sum(bs_sumo_rp2)                        as ev,
+                 sum(rps) = 0                            as rps0
+          from {f} group by gid)
+        select count(*)                                   as gauges,
+               sum(n)                                     as pairs,
+               median(crpss)                              as crpss_med,
+               median(rpss)                               as rpss_med,
+               median(sr)                                 as sr_med,
+               median(case when base > 0 and base < 1
+                           then 1 - bs / (base * (1 - base)) end) as bss_med,
+               count(case when base > 0 and base < 1 then 1 end)  as bss_n,
+               -- RPSS IS DEGENERATE ON A QUIET GAUGE AND THE MEDIAN HIDES IT.
+               -- Half of these gauges never put a single member above RP2 and
+               -- never flooded, so their RPS is exactly 0 and their RPSS is 1
+               -- by construction -- not skill, just a climatology penalised
+               -- for admitting any chance of a flood on a river that had none.
+               -- The honest figure is conditioned on a gauge that flooded.
+               count(case when rps0 then 1 end)                   as rpss_trivial,
+               count(case when ev > 0 then 1 end)                 as flooded,
+               median(case when ev > 0 then rpss end)             as rpss_med_flooded,
+               median(case when ev > 0 then crpss end)            as crpss_med_flooded
+        from per""").df().iloc[0].to_dict()
+    pooled = con.execute(f"""
+        select 1 - sum(crps)/nullif(sum(crps_ref),0)   as crpss,
+               1 - sum(rps)/nullif(sum(rps_ref),0)     as rpss,
+               sqrt(sum(sum_var)/nullif(sum(n),0))
+                 / nullif(sqrt(sum(sum_err2)/nullif(sum(n),0)),0) as sr,
+               sum(bs_rp2)/nullif(sum(bs_n_rp2),0)     as bs,
+               sum(bs_sumo_rp2)/nullif(sum(bs_n_rp2),0) as base
+        from {f}""").df().iloc[0].to_dict()
+    base = pooled.get("base") or 0.0
+    pooled["bss"] = (1 - pooled["bs"] / (base * (1 - base))
+                     if 0 < base < 1 and pooled.get("bs") is not None else None)
+
+    # -- the rank histogram, pooled over gauges, kept per lead -------------
+    import numpy as np
+    rk = con.execute(f"select lead, rank_counts from {f}").df()
+    nbins = len(rk.rank_counts.iloc[0]) if len(rk) else 52
+    rank_by_lead: dict[str, list] = {}
+    tot = np.zeros(nbins, dtype="int64")
+    for lead, arr in zip(rk.lead, rk.rank_counts):
+        a = np.asarray(arr, dtype="int64")
+        k = str(int(lead))
+        rank_by_lead[k] = (rank_by_lead.get(k, np.zeros(nbins, "int64")) + a)
+        tot += a
+    rank = {k: v.tolist() for k, v in rank_by_lead.items()}
+    rank["all"] = tot.tolist()
+
+    # -- reliability and the Brier pieces, per level ------------------------
+    rel: dict = {}
+    brier: dict = {}
+    if RELIABILITY.exists():
+        rdf = con.execute(f"select * from read_parquet('{RELIABILITY}') "
+                          "order by level, lead, bin").df()
+        nb = int(rdf["bin"].max()) + 1 if len(rdf) else 11
+        for lv, g in rdf.groupby("level"):
+            key = str(int(lv))
+            per_lead: dict = {}
+            allbins = [[0.0, 0.0, 0.0] for _ in range(nb)]
+            for ld, gg in g.groupby("lead"):
+                rows = [[0.0, 0.0, 0.0] for _ in range(nb)]
+                for b, n_, e, sp in zip(gg["bin"], gg["n"], gg["events"], gg["sum_p"]):
+                    rows[int(b)] = [float(n_), float(e), float(sp)]
+                    allbins[int(b)][0] += float(n_)
+                    allbins[int(b)][1] += float(e)
+                    allbins[int(b)][2] += float(sp)
+                per_lead[str(int(ld))] = rows
+            per_lead["all"] = allbins
+            rel[key] = per_lead
+        bdf = con.execute(f"""
+            select lead,
+                   {', '.join(f"sum(bs_n_rp{rp}) n{rp}, sum(bs_rp{rp}) s{rp}, "
+                              f"sum(bs_sumo_rp{rp}) o{rp}" for rp in (2, 5, 10))}
+            from {f} group by lead order by lead""").df()
+        for rp in (2, 5, 10):
+            per_lead = {str(int(r.lead)): {"n": float(getattr(r, f"n{rp}")),
+                                           "bs": float(getattr(r, f"s{rp}")),
+                                           "events": float(getattr(r, f"o{rp}"))}
+                        for r in bdf.itertuples()}
+            n_all = sum(v["n"] for v in per_lead.values())
+            per_lead["all"] = {"n": n_all,
+                               "bs": sum(v["bs"] for v in per_lead.values()),
+                               "events": sum(v["events"] for v in per_lead.values())}
+            brier[str(rp)] = per_lead
+
+    _overview = {
+        "ok": True,
+        "leads": [int(x) for x in by_lead.lead],
+        "byLead": [{k: keep(k, v) for k, v in row.items()}
+                   for row in by_lead.to_dict("records")],
+        "head": {k: keep(k, v) for k, v in head.items()},
+        "pooled": {k: r4(v) for k, v in pooled.items()},
+        "rank": rank,
+        "rel": rel,
+        "brier": brier,
+        "levels": sorted(int(k) for k in rel) or [2, 5, 10],
+        "dates": len(list(GRID_DIR.glob("extracts/*.npz"))) or None,
+    }
+    return _overview
 
 
 def gauge_detail(gid: int) -> dict:
@@ -323,6 +549,10 @@ class Handler(SimpleHTTPRequestHandler):
             if _payload is None:
                 _payload = build_payload()
             self._send(_payload, "application/json", gzipped=True)
+            return
+        if u.path == "/api/overview":
+            body = json.dumps(overview(), allow_nan=False).encode()
+            self._send(body, "application/json")
             return
         if u.path == "/api/boxes":
             q = parse_qs(u.query)

@@ -142,6 +142,23 @@ td.num{font-variant-numeric:tabular-nums}
 .barcell{display:flex; align-items:center; gap:7px; justify-content:flex-end}
 .barcell i{height:9px; border-radius:2px; display:block; background:var(--cat-1)}
 .loading{padding:40px; text-align:center; color:var(--ink-3)}
+.card h4{margin:0 0 6px; font-size:12px; color:var(--ink-2); font-weight:650}
+.ovwgrid{display:grid; grid-template-columns:1fr 1fr; gap:22px}
+@media (max-width:1100px){ .ovwgrid{grid-template-columns:1fr} }
+.cht{width:100%; height:auto; display:block}
+.chartwrap{position:relative}
+.chtip{
+  position:absolute; top:6px; display:none; pointer-events:none;
+  background:var(--panel); border:1px solid var(--rule-2); border-radius:6px;
+  padding:6px 9px; font-size:11px; box-shadow:var(--shadow);
+  font-variant-numeric:tabular-nums; line-height:1.6;
+}
+.chtip i{width:9px; height:9px; border-radius:2px; display:inline-block; margin-right:5px}
+.rowcap{font-size:11px; color:var(--ink-3); line-height:1.4; margin-top:2px;
+  font-weight:400; max-width:420px}
+details{margin-top:14px}
+summary{font-size:12px; color:var(--ink-2); cursor:pointer; padding:4px 0}
+.hitx{cursor:crosshair}
 .warnbox{
   background:#fff8e6; border:1px solid #f0dca8; border-radius:8px;
   padding:9px 12px; font-size:12px; color:#6b5415; line-height:1.5; margin-bottom:12px;
@@ -192,7 +209,8 @@ td.num{font-variant-numeric:tabular-nums}
     <label>Show</label>
     <div class="chips">
       <button class="chip" id="fAssigned" aria-pressed="true">Assigned only</button>
-      <button class="chip" id="fScored" aria-pressed="false">Scored only</button>
+      <button class="chip" id="fScored" aria-pressed="false">Has a flood</button>
+      <button class="chip" id="fGrid" aria-pressed="false">Scored every day</button>
       <button class="chip" id="fDiscg" aria-pressed="false">Has discharge</button>
       <button class="chip" id="reset">Reset</button>
     </div>
@@ -222,7 +240,10 @@ td.num{font-variant-numeric:tabular-nums}
   </aside>
 </div>
 
-<div class="summary" id="summary"></div>
+<div class="summary" id="summary">
+  <div id="ovw"></div>
+  <div id="grp"></div>
+</div>
 
 <script>
 (() => {
@@ -429,7 +450,7 @@ let D = null;                      // the payload
 let layer = LAYERS.find(l => l.recommended) || LAYERS[0];
 let lead = 3, levelIdx = 0, skillThr = 0;
 let view = {x:0, y:0, s:1};        // pan in degrees, s = zoom
-let filt = {assigned:true, scored:false, discharge:false, minev:0};
+let filt = {assigned:true, scored:false, grid:false, discharge:false, minev:0};
 let picked = null, scoredOf = null;
 
 const $ = id => document.getElementById(id);
@@ -479,8 +500,8 @@ function recencyOf(i){
 }
 
 /* The value a gauge shows under the current layer, or null. */
-function valueAt(i){
-  const L = layer;
+function valueAt(i, L){
+  L = L || layer;
   if (L.derive === "rights")  return rightsOf(i);
   if (L.derive === "grade")   return gradeOf(i);
   if (L.derive === "covers")  return coversOf(i);
@@ -529,8 +550,15 @@ function visible(i){
   if (filt.assigned && D.enums.river_status[D.cols.river_status[i]] !== "assigned")
     return false;
   if (filt.discharge && !(D.cols.n_discharge[i] > 0)) return false;
-  const sc = scoredOf[i] !== undefined;
-  if (filt.scored && !sc) return false;
+  // Two different runs put a gauge on this map and they cover different
+  // gauges: 10,611 have a scored flood, 21,570 are scored on every day, and
+  // only 10,032 are in both. One "scored" chip could not mean both.
+  if (filt.scored && !(D.cols.n_runs[i] > 0)) return false;
+  if (filt.grid){
+    const s = scoredOf[i];
+    if (s === undefined || !(D.score.grid_pairs && D.score.grid_pairs[s] > 0))
+      return false;
+  }
   if (filt.minev > 0 && !(D.cols.n_events[i] >= filt.minev)) return false;
   return true;
 }
@@ -791,6 +819,35 @@ async function showGauge(i){
       record — the same method RFS uses, so the two are comparable.</div></section>`;
   }
 
+  if (g.grid_pairs){
+    const pc = v => (v === null || v === undefined) ? "\u2014" : (v*100).toFixed(1) + "%";
+    html += `<section><h3>Every day, not just floods</h3>
+      <dl class="kv">
+      ${row("Days scored", (g.grid_pairs||0).toLocaleString())}
+      ${row("CRPSS", fmt(g.grid_crpss))}
+      ${row("RPSS", fmt(g.grid_rpss))}
+      ${row("Spread \u00f7 error", fmt(g.grid_spread_ratio))}
+      ${row("Brier skill, RP2", fmt(g.grid_bss_rp2))}
+      ${row("RP2 base rate", g.grid_base_rp2 === null || g.grid_base_rp2 === undefined
+              ? "\u2014" : (g.grid_base_rp2*100).toFixed(2) + "% of days")}
+      ${row("Observation below all 51", pc(g.grid_rank_below))}
+      ${row("Observation above all 51", pc(g.grid_rank_above))}
+      </dl>
+      <div class="hint">Every day this gauge reported inside the archive window, flood or
+      not, scored against its own seasonal climatology. Spread \u00f7 error below 1 means the
+      ensemble is narrower than its own errors \u2014 more confident than it has earned. The
+      last two rows are the tails of the rank histogram: 1/52 \u2248 1.9% each is what a
+      calibrated ensemble gives, and a gap between them is bias rather than spread.</div>`;
+    html += spark(g.grid_crpss_by_lead, "CRPSS by lead day, every day", "lead day", "CRPSS",
+      "Above the zero line the forecast beats this gauge's seasonal climatology on " +
+      "ordinary days. Every lead is scored from every init date, so there are no " +
+      "ladder rungs here.");
+    html += spark(g.grid_rpss_by_lead, "RPSS by lead day, every day", "lead day", "RPSS",
+      "The same question asked of the return-period bands \u2014 below RP2, RP2\u20135, RP5\u201310, " +
+      "above RP10 \u2014 which charges a near miss less than a far one.");
+    html += "</section>";
+  }
+
   if (g.n_runs){
     html += `<section><h3>Forecast</h3>
       <div class="warnbox">Scored on <b>${g.n_events}</b>
@@ -831,6 +888,8 @@ async function showGauge(i){
         (g.covers_archive === false
           ? " Its record ends before the forecast archive begins."
           : " No excursion above its own 2-year level since 2024-07-01.")}
+        ${g.grid_pairs ? " Its every-day scores are above, and the ensemble panel is below."
+                       : ""}
       </div></section>`;
   }
   rail.innerHTML = html;
@@ -962,6 +1021,531 @@ function spark(arr, title, xlab, ylab, how, rungs, xticks, domain){
     <div class="sparkcap">${how}${rungs ? " Larger dots are ladder rungs — the leads actually fetched; the points between them rest on fewer runs." : ""}</div></div>`;
 }
 
+/* =============================================== the overview (summary tab)
+ * The whole comprehensive run on one page. Four panels, in the order the
+ * questions get asked: how good overall, how good by lead, is it calibrated,
+ * which way does it miss.
+ *
+ * Chart rules this page keeps, because the alternative is a decorative chart:
+ *   - every axis is named and every chart carries a legend and a caption
+ *     saying how to read a mark;
+ *   - never two y-scales on one chart -- a second measure gets a second chart;
+ *   - three categorical hues, assigned in fixed order and never cycled;
+ *   - the numbers behind every chart are also written out, because the green
+ *     slot fails contrast against white and colour alone may not carry it.
+ */
+const OCAT = CAT;   // the map's categorical slots, reused -- one source of truth
+let OVW = null, ovwLevel = "2", ovwLead = "all", ovwZoom = false;
+
+/* ---- primitives ------------------------------------------------------- */
+function niceTicks(lo, hi, n){
+  const span = hi - lo;
+  if (!(span > 0)) return [lo];
+  const raw = span / n, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].find(m => m * mag >= raw) * mag;
+  const out = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step)
+    out.push(+v.toFixed(10));
+  return out;
+}
+
+/* A multi-series line chart with a crosshair. One y-scale, always: a second
+   measure on a second scale is the single most misleading thing a chart can
+   do, so spread/error gets its own chart rather than a right-hand axis. */
+function chartLine(o){
+  const W = o.w || 440, H = o.h || 232, pl = 54, pt = 12, pb = 44;
+  // the direct labels sit in the right margin, so the margin is sized to the
+  // longest of them -- a clipped series name is worse than no label at all
+  const pr = 24 + Math.max(...o.series.map(x => x.n.length)) * 5.1;
+  const xs = o.x, ns = xs.length;
+  const flat = o.series.flatMap(s => s.v).filter(v => v != null && isFinite(v));
+  if (!flat.length) return '<div class="empty">No data for this chart.</div>';
+  let lo, hi;
+  if (o.domain){ [lo, hi] = o.domain; }
+  else {
+    lo = Math.min(...flat, o.ref ?? Infinity);
+    hi = Math.max(...flat, o.ref ?? -Infinity);
+    const pad = (hi - lo) * 0.1 || 0.5; lo -= pad; hi += pad;
+  }
+  const X = i => pl + i * (W - pl - pr) / Math.max(1, ns - 1);
+  const Y = v => pt + (hi - v) * (H - pt - pb) / (hi - lo);
+  const dp = o.dec ?? 2;
+  const ticks = niceTicks(lo, hi, 4);
+
+  let grid = ticks.map(t => `<line x1="${pl}" x2="${W-pr}" y1="${Y(t).toFixed(1)}"
+      y2="${Y(t).toFixed(1)}" stroke="#eef1f6"/>
+    <text x="${pl-7}" y="${(Y(t)+3.5).toFixed(1)}" font-size="9.5" fill="#7b88a1"
+      text-anchor="end">${t.toFixed(dp)}</text>`).join("");
+  if (o.ref != null && o.ref >= lo && o.ref <= hi)
+    grid += `<line x1="${pl}" x2="${W-pr}" y1="${Y(o.ref).toFixed(1)}"
+      y2="${Y(o.ref).toFixed(1)}" stroke="#9aa3af" stroke-dasharray="4 3"/>`;
+
+  // direct labels at the right end, nudged apart where they would collide
+  const ends = o.series.map((s, k) => {
+    let i = ns - 1;
+    while (i >= 0 && (s.v[i] == null || !isFinite(s.v[i]))) i--;
+    return i < 0 ? null : {k, y: Y(s.v[i]), name: s.n};
+  }).filter(Boolean).sort((a, b) => a.y - b.y);
+  for (let j = 1; j < ends.length; j++)
+    if (ends[j].y - ends[j-1].y < 12) ends[j].y = ends[j-1].y + 12;
+  const labels = ends.map(e => `<circle cx="${W-pr+7}" cy="${e.y.toFixed(1)}" r="3.2"
+      fill="${OCAT[e.k % 3]}"/>
+    <text x="${W-pr+13}" y="${(e.y+3.5).toFixed(1)}" font-size="9" fill="#7b88a1">${e.name}</text>`
+  ).join("");
+
+  const paths = o.series.map((s, k) => {
+    let d = "", dots = "";
+    s.v.forEach((v, i) => {
+      if (v == null || !isFinite(v)) { d += ""; return; }
+      d += (d ? " L" : "M") + X(i).toFixed(1) + " " + Y(v).toFixed(1);
+      dots += `<circle cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="4"
+        fill="${OCAT[k % 3]}" stroke="#fff" stroke-width="2"/>`;
+    });
+    return `<path d="${d}" fill="none" stroke="${OCAT[k % 3]}" stroke-width="2"
+      stroke-linejoin="round"/>${dots}`;
+  }).join("");
+
+  const step = (W - pl - pr) / Math.max(1, ns - 1);
+  const hits = xs.map((x, i) => `<rect class="hitx" data-i="${i}"
+      x="${(X(i)-step/2).toFixed(1)}" y="${pt}" width="${step.toFixed(1)}"
+      height="${H-pt-pb}" fill="transparent"/>`).join("");
+  const xt = xs.map((x, i) => (ns > 10 && i % 2) ? "" :
+    `<text x="${X(i).toFixed(1)}" y="${H-pb+15}" font-size="9" fill="#7b88a1"
+      text-anchor="middle">${x}</text>`).join("");
+
+  const key = o.series.map((s, k) =>
+    `<span><i style="background:${OCAT[k % 3]}"></i>${s.n}</span>`).join("");
+  const data = JSON.stringify({x: xs, s: o.series.map(s => ({n: s.n, v: s.v})),
+                               dec: dp, xlab: o.xlab});
+  return `<div class="keyrow">${key}${o.ref != null
+      ? `<span><i class="dash"></i>${o.refName || "no skill"}</span>` : ""}</div>
+    <div class="chartwrap">
+    <svg class="cht" viewBox="0 0 ${W} ${H}" role="img" aria-label="${o.title}"
+         data-chart='${data.replace(/'/g, "&#39;")}'
+         data-geom='${JSON.stringify({pl, pr, pt, pb, W, H})}'>
+      ${grid}
+      <line x1="${pl}" y1="${pt}" x2="${pl}" y2="${H-pb}" stroke="#c3ccdc"/>
+      <line x1="${pl}" y1="${H-pb}" x2="${W-pr}" y2="${H-pb}" stroke="#c3ccdc"/>
+      <line class="xhair" x1="0" y1="${pt}" x2="0" y2="${H-pb}" stroke="#445a80"
+        stroke-width="1" stroke-dasharray="3 2" opacity="0"/>
+      ${paths}${labels}${xt}
+      <text x="${(pl+W-pr)/2}" y="${H-6}" font-size="10" fill="#7b88a1"
+        text-anchor="middle">${o.xlab}</text>
+      <text x="13" y="${(pt+H-pb)/2}" font-size="10" fill="#7b88a1"
+        text-anchor="middle" transform="rotate(-90 13 ${(pt+H-pb)/2})">${o.ylab}</text>
+      ${hits}
+    </svg><div class="chtip"></div></div>`;
+}
+
+/* Bars, anchored to the baseline with rounded data-ends and a 2px gap. */
+function chartBar(o){
+  const W = o.w || 440, H = o.h || 210, pl = 50, pr = 12, pt = 12, pb = 42;
+  const v = o.v, n = v.length;
+  const hi = o.hi ?? Math.max(...v, 1), lo = 0;
+  const bw = (W - pl - pr) / n;
+  const Y = x => pt + (hi - x) * (H - pt - pb) / (hi - lo || 1);
+  const ticks = niceTicks(0, hi, 4);
+  const grid = ticks.map(t => `<line x1="${pl}" x2="${W-pr}" y1="${Y(t).toFixed(1)}"
+      y2="${Y(t).toFixed(1)}" stroke="#eef1f6"/>
+    <text x="${pl-7}" y="${(Y(t)+3.5).toFixed(1)}" font-size="9.5" fill="#7b88a1"
+      text-anchor="end">${o.fmtY ? o.fmtY(t) : t.toFixed(o.dec ?? 0)}</text>`).join("");
+  const bars = v.map((x, i) => {
+    const h = Math.max(Y(0) - Y(x), 0);
+    const col = o.color ? o.color(i, x) : OCAT[0];
+    return `<rect x="${(pl+i*bw+1).toFixed(1)}" y="${Y(x).toFixed(1)}"
+      width="${Math.max(bw-2, 0.8).toFixed(1)}" height="${h.toFixed(1)}"
+      rx="${Math.min(2, bw/3).toFixed(1)}" fill="${col}">
+      <title>${o.lab ? o.lab(i, x) : x}</title></rect>`;
+  }).join("");
+  const ref = o.ref != null ? `<line x1="${pl}" x2="${W-pr}" y1="${Y(o.ref).toFixed(1)}"
+      y2="${Y(o.ref).toFixed(1)}" stroke="#eb6834" stroke-width="1.5"
+      stroke-dasharray="4 3"/>` : "";
+  const xt = (o.xticks || []).map(t =>
+    `<text x="${(pl+(t.i+0.5)*bw).toFixed(1)}" y="${H-pb+15}" font-size="9"
+      fill="#7b88a1" text-anchor="middle">${t.t}</text>`).join("");
+  return `${o.key ? `<div class="keyrow">${o.key}</div>` : ""}
+    <svg class="cht" viewBox="0 0 ${W} ${H}" role="img" aria-label="${o.title}">
+      ${grid}
+      <line x1="${pl}" y1="${pt}" x2="${pl}" y2="${H-pb}" stroke="#c3ccdc"/>
+      <line x1="${pl}" y1="${H-pb}" x2="${W-pr}" y2="${H-pb}" stroke="#c3ccdc"/>
+      ${bars}${ref}${xt}
+      <text x="${(pl+W-pr)/2}" y="${H-6}" font-size="10" fill="#7b88a1"
+        text-anchor="middle">${o.xlab}</text>
+      <text x="12" y="${(pt+H-pb)/2}" font-size="10" fill="#7b88a1"
+        text-anchor="middle" transform="rotate(-90 12 ${(pt+H-pb)/2})">${o.ylab}</text>
+    </svg>`;
+}
+
+/* ---- panel 1: the scorecard ------------------------------------------- */
+function cardScorecard(){
+  const h = OVW.head, p = OVW.pooled;
+  // a skill score is signed -- zero is "no better than the reference" -- so it
+  // wears its sign. A ratio is not, so it does not.
+  const num = (v, d=2, signed=true) => (v == null || !isFinite(v)) ? "—"
+    : (signed && v > 0 ? "+" : "") + v.toFixed(d);
+  const rows = [
+    ["CRPSS", h.crpss_med, p.crpss, h.gauges,
+     "Continuous ranked probability skill against each gauge's own seasonal climatology."],
+    ["CRPSS, gauges that flooded", h.crpss_med_flooded, null, h.flooded,
+     "The same score restricted to gauges that exceeded RP2 at least once."],
+    ["RPSS", h.rpss_med, p.rpss, h.gauges,
+     "Over ordered return-period bands. READ THE NOTE — this number is degenerate."],
+    ["RPSS, gauges that flooded", h.rpss_med_flooded, null, h.flooded,
+     "The honest version: gauges where the categories were actually exercised."],
+    ["Spread ÷ error", h.sr_med, p.sr, h.gauges, false,
+     "Ensemble spread over the error of the ensemble mean. One is well dispersed."],
+    ["Brier skill, RP2", h.bss_med, p.bss, h.bss_n,
+     "Against each gauge's own base rate, the only reference a yes/no forecast has."],
+  ];
+  return `<div class="card">
+    <h3>The comprehensive run, in one table</h3>
+    <p class="cap">${(h.pairs||0).toLocaleString()} forecast–observation pairs at
+      ${(h.gauges||0).toLocaleString()} gauges, every day each gauge reported inside
+      the archive window — floods and quiet days alike.</p>
+    <div class="warnbox"><b>Two numbers here reverse if you read only one column.</b>
+      <br><br><b>Pooling.</b> The pooled column sums raw scores across gauges, so one
+      river carrying a thousand cumecs outweighs a hundred small ones. It answers
+      "how much error is there in total". The median column answers "how does a
+      typical gauge do". They disagree by more than a point on CRPSS and they
+      disagree about the <i>sign</i> on RPSS. Neither is wrong; quoting one alone is.
+      <br><br><b>RPSS is degenerate on a quiet gauge.</b>
+      ${(h.rpss_trivial||0).toLocaleString()} of ${(h.gauges||0).toLocaleString()}
+      gauges — ${((h.rpss_trivial/h.gauges)*100).toFixed(0)}% — never put a single
+      member above RP2 and never flooded, so their RPS is exactly zero and their
+      RPSS is 1 by construction. That is not skill: it is a climatology being
+      charged for admitting any chance of a flood on a river that had none. The
+      unconditional median sits inside that mass of 1.0s. Use the conditioned row.</div>
+    <table><thead><tr><th>Metric</th><th>Median gauge</th><th>Pooled</th>
+      <th>Gauges</th></tr></thead><tbody>
+      ${rows.map(row => {
+        const [n, m, pl, g] = row;
+        const signed = row.length > 5 ? row[4] : true;
+        const note = row[row.length - 1];
+        return `<tr>
+        <td>${n}<div class="rowcap">${note}</div></td>
+        <td class="num">${num(m, 2, signed)}</td>
+        <td class="num">${pl == null ? "—" : num(pl, 2, signed)}</td>
+        <td class="num">${(g||0).toLocaleString()}</td></tr>`;}).join("")}
+    </tbody></table>
+    <p class="cap" style="margin-top:10px">Median, never mean: skill scores are
+      unbounded below, so one bad gauge moves a mean and cannot move a median.</p>
+  </div>`;
+}
+
+/* ---- panel 2: skill by lead day --------------------------------------- */
+function cardByLead(){
+  const L = OVW.byLead, x = L.map(r => r.lead);
+  const skill = chartLine({
+    title: "Skill by lead day", x, xlab: "lead day", ylab: "skill score",
+    ref: 0, refName: "no skill vs climatology", dec: 2,
+    series: [
+      {n: "CRPSS, pooled", v: L.map(r => r.crpss)},
+      {n: "CRPSS, median", v: L.map(r => r.crpss_med)},
+      {n: "RPSS, flooded", v: L.map(r => r.rpss_med_wet)},
+    ]});
+  const disp = chartLine({
+    title: "Dispersion by lead day", x, xlab: "lead day",
+    ylab: "spread ÷ error", ref: 1, refName: "well dispersed", dec: 2,
+    series: [
+      {n: "median", v: L.map(r => r.sr_med)},
+      {n: "pooled", v: L.map(r => r.spread_ratio)},
+    ]});
+  return `<div class="card">
+    <h3>Skill and dispersion by lead day</h3>
+    <p class="cap">Every lead is scored from every init date, so these rest on the
+      same ${(OVW.head.pairs||0).toLocaleString()} pairs spread over 15 days —
+      there are no ladder rungs here and no lead is better sampled than another.</p>
+    <div class="ovwgrid">
+      <div><h4>Skill against climatology</h4>${skill}
+        <div class="sparkcap">Above the dashed line the forecast beats the gauge's own
+          seasonal climatology. All three are skill scores on one scale, which is why
+          they share an axis. The pooled and median CRPSS lines are the same quantity
+          computed two ways — the gap between them <i>is</i> the pooling effect.</div></div>
+      <div><h4>Is the ensemble honest about its own error?</h4>${disp}
+        <div class="sparkcap">One means the ensemble is as wide as its errors. Below
+          one it is over-confident. The typical gauge climbs from near zero to
+          ${(L[L.length-1].sr_med ?? 0).toFixed(2)} by day 14 — near zero at day 0
+          because all 51 members share one initial condition and are bit-identical
+          at step 0, so there is no spread yet to be honest about.</div></div>
+    </div>
+    <details><summary>The numbers</summary>
+      <table><thead><tr><th>Lead</th><th>Pairs</th><th>CRPS</th><th>CRPSS pooled</th>
+        <th>CRPSS median</th><th>RPSS flooded</th><th>Spread ÷ error</th></tr></thead><tbody>
+        ${L.map(r => `<tr><td>day ${r.lead}</td>
+          <td class="num">${(r.pairs||0).toLocaleString()}</td>
+          <td class="num">${r.crps == null ? "—" : r.crps.toFixed(1)}</td>
+          <td class="num">${r.crpss == null ? "—" : r.crpss.toFixed(3)}</td>
+          <td class="num">${r.crpss_med == null ? "—" : r.crpss_med.toFixed(3)}</td>
+          <td class="num">${r.rpss_med_wet == null ? "—" : r.rpss_med_wet.toFixed(3)}</td>
+          <td class="num">${r.sr_med == null ? "—" : r.sr_med.toFixed(3)}</td></tr>`).join("")}
+      </tbody></table></details>
+  </div>`;
+}
+
+/* ---- panel 3: reliability, sharpness and the Murphy decomposition ------
+ * WMO-1364 Figures 8 and 9. Figure 8 is the curve: where it sags below the
+ * diagonal the forecast promised more than it delivered. Figure 9 is the
+ * spread of the curve along the diagonal -- a flat curve has no resolution,
+ * it says the same thing whatever is about to happen.
+ *
+ * The sharpness histogram is a SECOND chart under the first, sharing an x
+ * axis, rather than bars behind the curve on a right-hand scale. Counts and
+ * frequencies are different quantities and do not belong on one axis.
+ */
+function decomp(bins){
+  // bins: [[n, events, sum_p], ...]  -> Murphy (1973) calibration-refinement
+  let N = 0, E = 0;
+  for (const [n, e] of bins){ N += n; E += e; }
+  if (!N) return null;
+  const obar = E / N;
+  let rel = 0, res = 0;
+  for (const [n, e, sp] of bins){
+    if (!n) continue;
+    const p = sp / n, o = e / n;
+    rel += n * (p - o) ** 2;
+    res += n * (o - obar) ** 2;
+  }
+  rel /= N; res /= N;
+  const unc = obar * (1 - obar);
+  return {n: N, events: E, base: obar, rel, res, unc, bs: rel - res + unc,
+          bss: unc > 0 ? 1 - (rel - res + unc) / unc : null};
+}
+
+function cardReliability(){
+  const lv = ovwLevel, ld = ovwLead;
+  const bins = ((OVW.rel[lv] || {})[ld]) || [];
+  const d = decomp(bins);
+  const nb = bins.length || 11;
+  const truth = ((OVW.brier[lv] || {})[ld]) || null;
+  const trueBs = truth && truth.n ? truth.bs / truth.n : null;
+
+  const pts = bins.map(([n, e, sp]) => n ? {p: sp / n, o: e / n, n} : null);
+  const W = 400, H = 300, pl = 54, pr = 16, pt = 14, pb = 44;
+  const omax = Math.max(...pts.filter(Boolean).map(q => q.o), 0.01);
+  const ytop = ovwZoom ? Math.min(1, omax * 1.2) : 1;
+  const X = v => pl + v * (W - pl - pr);
+  const Y = v => pt + (1 - Math.min(v, ytop) / ytop) * (H - pt - pb);
+  let path = "", dots = "";
+  pts.forEach(q => {
+    if (!q) return;
+    path += (path ? " L" : "M") + X(q.p).toFixed(1) + " " + Y(q.o).toFixed(1);
+    dots += `<circle cx="${X(q.p).toFixed(1)}" cy="${Y(q.o).toFixed(1)}"
+      r="${Math.max(3, Math.min(8, Math.log10(q.n + 1) * 2)).toFixed(1)}"
+      fill="${OCAT[0]}" stroke="#fff" stroke-width="2">
+      <title>forecast ${(q.p*100).toFixed(0)}% → verified ${(q.o*100).toFixed(1)}% (${q.n.toLocaleString()} forecasts)</title></circle>`;
+  });
+  const yg = niceTicks(0, ytop, 4);
+  const pcTick = t => (ytop < 0.2 ? (t*100).toFixed(1) : (t*100).toFixed(0)) + "%";
+  const grid = yg.map(t => `<line x1="${pl}" x2="${W-pr}" y1="${Y(t).toFixed(1)}"
+      y2="${Y(t).toFixed(1)}" stroke="#eef1f6"/>
+    <text x="${pl-7}" y="${(Y(t)+3.5).toFixed(1)}" font-size="9.5" fill="#7b88a1"
+      text-anchor="end">${pcTick(t)}</text>`).join("")
+    + [0, 0.25, 0.5, 0.75, 1].map(t => `<text x="${X(t).toFixed(1)}" y="${H-pb+15}"
+      font-size="9.5" fill="#7b88a1" text-anchor="middle">${(t*100).toFixed(0)}%</text>`).join("");
+  const baseLine = d ? `<line x1="${pl}" x2="${W-pr}" y1="${Y(d.base).toFixed(1)}"
+      y2="${Y(d.base).toFixed(1)}" stroke="#eb6834" stroke-width="1.5"
+      stroke-dasharray="4 3"/>` : "";
+
+  const sharp = chartBar({
+    w: 400, h: 170, v: bins.map(b => Math.log10((b[0] || 0) + 1)),
+    hi: Math.max(...bins.map(b => Math.log10((b[0] || 0) + 1)), 1),
+    title: "How often each probability was issued",
+    xlab: "forecast probability", ylab: "forecasts (log₁₀)",
+    fmtY: t => t === 0 ? "0" : "10" + "⁰¹²³⁴⁵⁶⁷⁸⁹"[Math.round(t)] ,
+    xticks: [{i: 0, t: "0%"}, {i: Math.floor(nb/2), t: "50%"}, {i: nb-1, t: "100%"}],
+    lab: (i, x) => `${(i/(nb-1)*100).toFixed(0)}%: ${(bins[i] ? bins[i][0] : 0).toLocaleString()} forecasts`,
+    color: () => "#9ec5f4",
+  });
+
+  const pc = v => v == null ? "—" : (v * 100).toFixed(1) + "%";
+  const sci = v => v == null ? "—" : v.toFixed(5);
+  const top = pts[nb - 1];
+  return `<div class="card">
+    <h3>Reliability, sharpness and resolution</h3>
+    <p class="cap">WMO-1364 Figures 8 and 9. Pooled over every gauge — ranks and
+      probability bins are dimensionless outcomes, so adding them across gauges adds
+      like to like, unlike adding cumecs of CRPS.</p>
+    <div class="ctl" style="flex-direction:row; gap:16px; margin-bottom:12px">
+      <div class="ctl"><label for="ovwLevel">Return period</label>
+        <select id="ovwLevel">${OVW.levels.map(r =>
+          `<option value="${r}"${String(r)===lv?" selected":""}>RP${r}</option>`).join("")}</select></div>
+      <div class="ctl"><label for="ovwLead">Lead day</label>
+        <select id="ovwLead"><option value="all"${ld==="all"?" selected":""}>all leads</option>
+        ${OVW.leads.map(l => `<option value="${l}"${String(l)===ld?" selected":""}>day ${l}</option>`).join("")}</select></div>
+      <div class="ctl"><label>Vertical scale</label>
+        <div class="chips"><button class="chip" id="ovwZoom"
+          aria-pressed="${ovwZoom}">Zoom to the data</button></div></div>
+    </div>
+    <div class="ovwgrid">
+      <div>
+        <h4>Did it happen as often as promised?</h4>
+        <div class="keyrow">
+          <span><i style="background:${OCAT[0]}"></i>observed frequency</span>
+          <span><i class="dash"></i>perfect reliability</span>
+          <span><i style="background:#eb6834"></i>base rate</span>
+        </div>
+        <svg class="cht" viewBox="0 0 ${W} ${H}" role="img"
+             aria-label="Reliability diagram at RP${lv}">
+          ${grid}
+          <line x1="${pl}" y1="${pt}" x2="${pl}" y2="${H-pb}" stroke="#c3ccdc"/>
+          <line x1="${pl}" y1="${H-pb}" x2="${W-pr}" y2="${H-pb}" stroke="#c3ccdc"/>
+          <path d="M${X(0)} ${Y(0)} L${X(ytop)} ${Y(ytop)}" stroke="#9aa3af"
+            stroke-dasharray="4 3" fill="none"/>
+          ${baseLine}
+          <path d="${path}" fill="none" stroke="${OCAT[0]}" stroke-width="2"/>
+          ${dots}
+          <text x="${(pl+W-pr)/2}" y="${H-6}" font-size="10" fill="#7b88a1"
+            text-anchor="middle">forecast probability of exceeding RP${lv}</text>
+          <text x="13" y="${(pt+H-pb)/2}" font-size="10" fill="#7b88a1"
+            text-anchor="middle" transform="rotate(-90 13 ${(pt+H-pb)/2})">observed frequency</text>
+        </svg>
+        <div class="sparkcap">Each dot is one probability bin; its size grows with how
+          many forecasts fell in it. On the dashed diagonal the forecast is honest.
+          Below it, the event happened less often than promised.
+          ${ovwZoom ? `<b>Zoomed:</b> the axis stops at ${(ytop*100).toFixed(1)}%, not
+            100%, so the curve's own shape is readable — but the diagonal now leaves
+            the chart almost immediately, which is the finding.`
+          : `The curve lives in the bottom ${(omax*100).toFixed(0)}% of this square;
+            zoom above to read its shape.`}
+          ${top ? `When every member sat above RP${lv} the flood verified
+          <b>${(top.o*100).toFixed(1)}%</b> of the time, over
+          ${top.n.toLocaleString()} such forecasts.` : ""}</div>
+      </div>
+      <div>
+        <h4>How often was each probability issued?</h4>
+        ${sharp}
+        <div class="sparkcap">Sharpness: a forecast that only ever says "base rate" is
+          perfectly reliable and useless. This is a separate chart rather than bars
+          behind the curve because counts and frequencies are different quantities
+          and must not share an axis. Log scale — the zero bin dominates by orders
+          of magnitude.</div>
+        <h4 style="margin-top:14px">Murphy decomposition</h4>
+        <table><tbody>
+          <tr><td>Reliability (REL)<div class="rowcap">how far the curve sits from the diagonal — lower is better</div></td>
+            <td class="num">${sci(d && d.rel)}</td></tr>
+          <tr><td>Resolution (RES)<div class="rowcap">how far the curve spreads from the base rate — higher is better</div></td>
+            <td class="num">${sci(d && d.res)}</td></tr>
+          <tr><td>Uncertainty (UNC)<div class="rowcap">the base rate's own variance; nothing the model does changes it</div></td>
+            <td class="num">${sci(d && d.unc)}</td></tr>
+          <tr><td><b>Brier score</b> = REL − RES + UNC</td>
+            <td class="num"><b>${sci(d && d.bs)}</b></td></tr>
+          <tr><td>Brier skill score</td><td class="num">${d && d.bss != null ? d.bss.toFixed(3) : "—"}</td></tr>
+          <tr><td>Base rate<div class="rowcap">share of scored days above RP${lv}</div></td>
+            <td class="num">${pc(d && d.base)}</td></tr>
+          <tr><td>Forecasts scored</td><td class="num">${d ? d.n.toLocaleString() : "—"}</td></tr>
+        </tbody></table>
+        <div class="sparkcap">${d && trueBs != null
+          ? `Computed from the binned curve. The ungrouped Brier score over the same
+             forecasts is ${trueBs.toFixed(5)}; the difference is the probability
+             variance inside each bin, which binning discards.` : ""}
+          ${d && d.res < d.unc / 20
+          ? ` <b>Resolution is under a twentieth of uncertainty here</b> — the forecast
+             barely separates the days a flood is coming from the days it is not.` : ""}</div>
+      </div>
+    </div>
+  </div>`;
+}
+
+/* ---- panel 4: the rank histogram -------------------------------------- */
+function cardRank(){
+  const r = OVW.rank[ovwLead] || OVW.rank.all || [];
+  const n = r.reduce((a, b) => a + b, 0);
+  if (!n) return "";
+  const m = r.length, uni = 1 / m;
+  const share = r.map(v => v / n);
+  const lo = share[0], hi = share[m - 1];
+  const bars = chartBar({
+    w: 1100, h: 300, v: share, hi: Math.max(...share),
+    title: "Rank histogram", xlab: "rank of the observation among the 51 members",
+    ylab: "share of forecasts", dec: 2,
+    fmtY: t => (t * 100).toFixed(0) + "%",
+    ref: uni,
+    xticks: [{i: 0, t: "below all"}, {i: Math.floor(m/2), t: "middle"},
+             {i: m-1, t: "above all"}],
+    lab: (i, x) => `rank ${i+1} of ${m}: ${(x*100).toFixed(2)}% (${r[i].toLocaleString()})`,
+    color: (i) => (i === 0 || i === m-1) ? "#eb6834" : "#9ec5f4",
+    key: `<span><i style="background:#9ec5f4"></i>inside the ensemble</span>
+          <span><i style="background:#eb6834"></i>outside it</span>
+          <span><i class="dash" style="background:repeating-linear-gradient(90deg,#eb6834 0 3px,transparent 3px 6px)"></i>uniform (${(uni*100).toFixed(1)}%)</span>`,
+  });
+  return `<div class="card">
+    <h3>Which way does the ensemble miss?</h3>
+    <p class="cap">Where the observation fell among the 51 sorted members, over
+      ${n.toLocaleString()} forecast–observation pairs${ovwLead === "all"
+      ? " at every lead" : ` at lead day ${ovwLead}`}. A calibrated ensemble is flat
+      at ${(uni*100).toFixed(1)}%; a U is under-dispersion, a slope is bias.</p>
+    ${bars}
+    <div class="sparkcap">The two outer bars are the whole story: the observation fell
+      <b>below every member ${(lo*100).toFixed(1)}%</b> of the time and
+      <b>above every member ${(hi*100).toFixed(1)}%</b>, against
+      ${(uni*100).toFixed(1)}% each if the ensemble were calibrated. Below-all means
+      the model ran high. On flood windows the event run gives the opposite —
+      7.9% below, 43.7% above — so the sign of the bias depends on the regime, and
+      neither sample sees both. Quote them together or not at all.</div>
+  </div>`;
+}
+
+/* ---- render and wire --------------------------------------------------- */
+async function renderOverview(){
+  const el = $("ovw");
+  if (OVW === null){
+    el.innerHTML = '<div class="card"><p class="cap">loading the comprehensive run…</p></div>';
+    try { OVW = await (await fetch("/api/overview")).json(); }
+    catch (e) { OVW = {ok: false, why: "could not reach /api/overview"}; }
+  }
+  if (!OVW || !OVW.ok){
+    el.innerHTML = `<div class="card"><h3>Every-day evaluation</h3>
+      <p class="cap">${(OVW && OVW.why) || "not available"}</p></div>`;
+    return;
+  }
+  el.innerHTML = cardScorecard() + cardByLead() + cardReliability() + cardRank();
+  const sl = $("ovwLevel"), sd = $("ovwLead");
+  if (sl) sl.onchange = e => { ovwLevel = e.target.value; renderOverview(); };
+  if (sd) sd.onchange = e => { ovwLead = e.target.value; renderOverview(); };
+  const sz = $("ovwZoom");
+  if (sz) sz.onclick = () => { ovwZoom = !ovwZoom; renderOverview(); };
+  wireCrosshairs(el);
+}
+
+/* A crosshair and a readout on every line chart. A line chart on a page the
+   reader will interrogate needs to answer "what is the value at day 9" without
+   them counting gridlines. */
+function wireCrosshairs(root){
+  root.querySelectorAll("svg.cht[data-chart]").forEach(svg => {
+    let cfg, geom;
+    try {
+      cfg = JSON.parse(svg.dataset.chart);
+      geom = JSON.parse(svg.dataset.geom);
+    } catch (e) { return; }
+    const tip = svg.parentNode.querySelector(".chtip");
+    const hair = svg.querySelector(".xhair");
+    svg.querySelectorAll(".hitx").forEach(rect => {
+      rect.addEventListener("mouseenter", () => {
+        const i = +rect.dataset.i;
+        const cx = +rect.getAttribute("x") + +rect.getAttribute("width") / 2;
+        if (hair){ hair.setAttribute("x1", cx); hair.setAttribute("x2", cx);
+                   hair.setAttribute("opacity", "1"); }
+        if (!tip) return;
+        tip.innerHTML = `<b>${cfg.xlab} ${cfg.x[i]}</b>` + cfg.s.map((s, k) =>
+          `<br><i style="background:${OCAT[k % 3]}"></i>${s.n}: ` +
+          (s.v[i] == null || !isFinite(s.v[i]) ? "—" : s.v[i].toFixed(cfg.dec))).join("");
+        tip.style.display = "block";
+        // keep clear of the right margin, which is where the direct labels
+        // live -- a readout that hides the series names defeats both
+        const frac = cx / geom.W;
+        const scale = svg.getBoundingClientRect().width / geom.W;
+        if (frac > 0.55){ tip.style.left = "6px"; tip.style.right = "auto"; }
+        else { tip.style.right = (geom.pr * scale + 6).toFixed(0) + "px";
+               tip.style.left = "auto"; }
+      });
+    });
+    svg.addEventListener("mouseleave", () => {
+      if (hair) hair.setAttribute("opacity", "0");
+      if (tip) tip.style.display = "none";
+    });
+  });
+}
+
 /* ----------------------------------------------------------------- summary */
 const GROUPS = [
   {k:"country", n:"Country"},
@@ -970,56 +1554,86 @@ const GROUPS = [
   {k:"river_status", n:"Assignment"},
   {k:"grade", n:"Match grade"},
 ];
+/* The group table is no longer tied to whichever layer the map happens to be
+   on. The summary page is a fixed statement of the result, so a reader who
+   left the map on "record completeness" should not find the summary
+   cross-tabbing record completeness. It gets its own metric picker, and its
+   own lead and level, reaching every layer the map can draw. */
+let grpKey = "grid_crpss", grpLead = 3, grpLevel = 0;
+
 function renderSummary(){
-  const el = $("summary");
+  const el = $("grp");
   const gk = (el.dataset.group || "country");
+  const L = LAYERS.find(x => x.k === grpKey) || LAYERS[0];
+  const save = [lead, levelIdx];
+  lead = grpLead; levelIdx = grpLevel;          // valueAt reads these globals
   const rows = new Map();
   for (let i = 0; i < D.n; i++){
     if (!visible(i)) continue;
     const code = D.cols[gk][i];
     const key = code < 0 ? "(none)" : D.enums[gk][code];
     let r = rows.get(key);
-    if (!r){ r = {key, n:0, vals:[]}; rows.set(key, r); }
+    if (!r){ r = {key, n: 0, vals: []}; rows.set(key, r); }
     r.n++;
-    const v = valueAt(i);
+    const v = valueAt(i, L);
     if (typeof v === "number" && !Number.isNaN(v)) r.vals.push(v);
   }
+  [lead, levelIdx] = save;
   const list = [...rows.values()]
     .map(r => ({...r, med: median(r.vals)}))
-    .sort((a,b) => b.n - a.n).slice(0, 30);
+    .sort((a, b) => b.n - a.n).slice(0, 30);
   const maxN = Math.max(...list.map(r => r.n), 1);
-  const numeric = layer.kind !== "cat";
+  const numeric = L.kind !== "cat";
+  const groups = [...new Set(LAYERS.map(l => l.g))];
 
   el.innerHTML = `
     <div class="card">
-      <h3>${layer.n}${layer.axis === "lead" ? ` — lead day ${lead}` : ""}${
-        layer.axis === "level" ? ` — RP${D.meta.rp_levels[levelIdx]}` : ""} by group</h3>
-      <p class="cap">${layer.note}</p>
-      <div class="ctl" style="margin-bottom:12px">
-        <label for="sumGroup">Group by</label>
-        <select id="sumGroup">${GROUPS.map(g =>
-          `<option value="${g.k}"${g.k===gk?" selected":""}>${g.n}</option>`).join("")}</select>
+      <h3>Any metric, broken down by group</h3>
+      <p class="cap">${L.note}</p>
+      <div class="ctl" style="flex-direction:row; gap:16px; margin-bottom:12px;
+           flex-wrap:wrap; align-items:flex-end">
+        <div class="ctl"><label for="grpMetric">Metric</label>
+          <select id="grpMetric">${groups.map(g =>
+            `<optgroup label="${g}">${LAYERS.filter(l => l.g === g).map(l =>
+              `<option value="${l.k}"${l.k === grpKey ? " selected" : ""}>${l.n}</option>`
+            ).join("")}</optgroup>`).join("")}</select></div>
+        <div class="ctl"${L.axis === "lead" ? "" : " hidden"}>
+          <label for="grpLead">Lead day</label>
+          <select id="grpLead">${(D.meta.leads || [...Array(15).keys()]).map(l =>
+            `<option value="${l}"${l === grpLead ? " selected" : ""}>day ${l}</option>`).join("")}</select></div>
+        <div class="ctl"${L.axis === "level" ? "" : " hidden"}>
+          <label for="grpLevel">Return period</label>
+          <select id="grpLevel">${(D.meta.rp_levels || [2]).map((r, i) =>
+            `<option value="${i}"${i === grpLevel ? " selected" : ""}>RP${r}</option>`).join("")}</select></div>
+        <div class="ctl"><label for="sumGroup">Group by</label>
+          <select id="sumGroup">${GROUPS.map(g =>
+            `<option value="${g.k}"${g.k === gk ? " selected" : ""}>${g.n}</option>`).join("")}</select></div>
       </div>
       <table><thead><tr>
-        <th>${GROUPS.find(g=>g.k===gk).n}</th>
+        <th>${GROUPS.find(g => g.k === gk).n}</th>
         <th>Gauges</th>
-        <th>${numeric ? "Median" : "—"}</th>
+        <th>${numeric ? "Median" : "\u2014"}</th>
         <th>With a value</th>
       </tr></thead><tbody>
       ${list.map(r => `<tr>
         <td>${r.key}</td>
         <td class="num"><div class="barcell">
           <i style="width:${(r.n/maxN*70).toFixed(1)}px"></i>${r.n.toLocaleString()}</div></td>
-        <td class="num">${numeric ? fmt(r.med, layer.dec ?? 2, layer.unit||"") : "—"}</td>
+        <td class="num">${numeric ? fmt(r.med, L.dec ?? 2, L.unit || "") : "\u2014"}</td>
         <td class="num">${r.vals.length.toLocaleString()}</td>
       </tr>`).join("")}
       </tbody></table>
-      <p class="cap" style="margin-top:12px">Median, never mean: KGE′ and the
-      skill scores are unbounded below, so one bad gauge moves a mean and cannot
-      move a median. "With a value" is the sample each median rests on — where it
-      is small, the median is an anecdote.</p>
+      <p class="cap" style="margin-top:12px">Median, never mean: the skill scores are
+      unbounded below, so one bad gauge moves a mean and cannot move a median.
+      "With a value" is the sample each median rests on \u2014 where it is small, the
+      median is an anecdote. The chips in the bar above the map filter these rows
+      too.</p>
     </div>`;
   $("sumGroup").onchange = e => { el.dataset.group = e.target.value; renderSummary(); };
+  $("grpMetric").onchange = e => { grpKey = e.target.value; renderSummary(); };
+  const gl = $("grpLead"), gv = $("grpLevel");
+  if (gl) gl.onchange = e => { grpLead = +e.target.value; renderSummary(); };
+  if (gv) gv.onchange = e => { grpLevel = +e.target.value; renderSummary(); };
 }
 function median(a){
   if (!a.length) return null;
@@ -1050,7 +1664,6 @@ function onLayer(){
   $("levelCtl").hidden = layer.axis !== "level";
   $("thrCtl").hidden   = layer.axis !== "thr";
   draw(); renderLegend();
-  if ($("summary").classList.contains("on")) renderSummary();
 }
 
 function nearest(mx, my){
@@ -1071,8 +1684,10 @@ function boot(data){
   D.scored.forEach((rowIdx, s) => { scoredOf[rowIdx] = s; });
   const m = D.meta || {};
   $("sub").textContent =
-    `${D.n.toLocaleString()} gauges · ${D.scored.length.toLocaleString()} with a scored flood` +
-    (m.archive_start ? ` · forecast archive ${m.archive_start} → ${m.archive_end}` : "");
+    `${D.n.toLocaleString()} gauges · ` +
+    `${(D.n_event_scored ?? 0).toLocaleString()} with a scored flood · ` +
+    `${(D.n_grid_scored ?? 0).toLocaleString()} scored on every day` +
+    (m.archive_start ? ` · archive ${m.archive_start} → ${m.archive_end}` : "");
   $("level").innerHTML = (m.rp_levels || [2]).map((r,i) =>
     `<option value="${i}">RP${r}</option>`).join("");
   buildLayerPicker();
@@ -1088,7 +1703,8 @@ $("thr").onchange = e => { skillThr = +e.target.value; draw(); renderLegend(); }
 $("minev").oninput = e => { filt.minev = +e.target.value;
   $("minevOut").textContent = filt.minev ? "≥ " + filt.minev : "any";
   draw(); renderLegend(); };
-for (const [id, key] of [["fAssigned","assigned"],["fScored","scored"],["fDiscg","discharge"]]){
+for (const [id, key] of [["fAssigned","assigned"],["fScored","scored"],
+                         ["fGrid","grid"],["fDiscg","discharge"]]){
   $(id).onclick = () => {
     filt[key] = !filt[key];
     $(id).setAttribute("aria-pressed", String(filt[key]));
@@ -1096,9 +1712,10 @@ for (const [id, key] of [["fAssigned","assigned"],["fScored","scored"],["fDiscg"
   };
 }
 $("reset").onclick = () => {
-  filt = {assigned:true, scored:false, discharge:false, minev:0};
+  filt = {assigned:true, scored:false, grid:false, discharge:false, minev:0};
   $("fAssigned").setAttribute("aria-pressed","true");
   $("fScored").setAttribute("aria-pressed","false");
+  $("fGrid").setAttribute("aria-pressed","false");
   $("fDiscg").setAttribute("aria-pressed","false");
   $("minev").value = 0; $("minevOut").textContent = "any";
   fit(); renderLegend();
@@ -1116,7 +1733,7 @@ $("tabSum").onclick = () => {
   $("tabSum").setAttribute("aria-pressed","true");
   $("tabMap").setAttribute("aria-pressed","false");
   $("stage").classList.add("off"); $("summary").classList.add("on");
-  renderSummary();
+  renderOverview(); renderSummary();
 };
 
 let drag = null;
