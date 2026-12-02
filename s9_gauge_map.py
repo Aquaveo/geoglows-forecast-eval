@@ -73,6 +73,13 @@ OUT_NAME = "gauge_map.parquet"
 # is named rather than assumed to sit beside everything else.
 GRID_SCORES = (_Path(os.environ["GAUGE_EVAL_GRID_SCORES"])
                if os.environ.get("GAUGE_EVAL_GRID_SCORES") else None)
+
+# Peak boxes from s5d_peakbox.py, same arrangement: one row per (gauge, event,
+# init), each holding the five percentiles of member peak TIME and of member
+# peak MAGNITUDE. It is the only instrument here that puts timing and amplitude
+# on separate axes, so it is the one that can say which of the two is failing.
+PEAKBOX = (_Path(os.environ["GAUGE_EVAL_PEAKBOX"])
+           if os.environ.get("GAUGE_EVAL_PEAKBOX") else None)
 META_NAME = "gauge_map.json"
 
 # Every gauge that can be drawn. No filter on river_status, on discharge, or on
@@ -366,6 +373,55 @@ def main() -> None:
         if GRID_SCORES:
             print(f"note: {GRID_SCORES} absent -- no comprehensive columns")
 
+    # ---- peak boxes, if a peak-box run has produced any ------------------
+    #
+    # THE CONTAINMENT TEST PLACES THE OBSERVED PEAK AT THE START OF ITS DAY.
+    # The observation is a daily value, so its peak has a day but no hour,
+    # while member peaks are located to three hours. Treating the observed day
+    # as the instant obs_t*24 is what the published run did and is kept here so
+    # the numbers agree; it is also the conservative choice. Letting the whole
+    # observed DAY count as a hit instead moves day-containment from 84.8% to
+    # 93.9%, so this convention is worth about nine points and must be stated
+    # wherever the number is.
+    if PEAKBOX and PEAKBOX.exists():
+        con.execute(f"""
+            create or replace table pbx as
+            with r as (
+              select *,
+                     s_tmin <= obs_t*24.0 and s_tmax >= obs_t*24.0 as day_in,
+                     s_t25  <= obs_t*24.0 and s_t75  >= obs_t*24.0 as iqr_day,
+                     obs_q between s_qmin and s_qmax               as height_in,
+                     obs_q between s_q25  and s_q75                as iqr_height,
+                     abs(s_tmed/24.0 - obs_t)                      as d_time
+              from read_parquet('{PEAKBOX}')
+              where obs_q > 0
+            )
+            select gid,
+                   count(*)                                  as pb_runs,
+                   count(distinct eid)                       as pb_events,
+                   avg((day_in and height_in)::int)          as pb_hit,
+                   avg((iqr_day and iqr_height)::int)        as pb_iqr_hit,
+                   avg(day_in::int)                          as pb_day_in,
+                   avg(height_in::int)                       as pb_height_in,
+                   avg((obs_q > s_qmax)::int)                as pb_above_all,
+                   avg((obs_q < s_qmin)::int)                as pb_below_all,
+                   median(d_time)                            as pb_dtime,
+                   avg((d_time <= 1)::int)                   as pb_within1d,
+                   median((s_tmax - s_tmin)/24.0)            as pb_tspread,
+                   median((s_t75  - s_t25 )/24.0)            as pb_iqr_tspread,
+                   median(s_qmed/nullif(obs_q,0))            as pb_p50_ratio,
+                   median(s_qmax/nullif(obs_q,0))            as pb_p100_ratio,
+                   median(line_q/nullif(obs_q,0))            as pb_line_ratio
+            from r group by gid
+        """)
+        npb = con.execute("select count(*) from pbx").fetchone()[0]
+        print(f"peak boxes rolled up for {npb:,} gauges from {PEAKBOX}")
+    else:
+        con.execute("create or replace table pbx as "
+                    "select null::bigint as gid where false")
+        if PEAKBOX:
+            print(f"note: {PEAKBOX} absent -- no peak-box columns")
+
     arch_start, arch_end = _archive_window()
 
     out = C.OUT / OUT_NAME
@@ -411,7 +467,8 @@ def main() -> None:
             ld.* exclude (gid),
             lv.* exclude (gid),
             c.* exclude (gid),
-            gr.* exclude (gid)
+            gr.* exclude (gid),
+            pb.* exclude (gid)
           from universe u
           left join density d    on d.gid  = u.gid
           left join fit f        on f.gid  = u.gid
@@ -422,6 +479,7 @@ def main() -> None:
           left join agg_level lv on lv.gid = u.gid
           left join agg_csi c    on c.gid  = u.gid
           left join grid gr      on gr.gid = u.gid
+          left join pbx pb       on pb.gid = u.gid
         ) to '{out}' (format parquet)
     """)
 
