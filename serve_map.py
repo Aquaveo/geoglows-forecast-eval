@@ -568,6 +568,20 @@ def overview() -> dict:
                    obs_q between s_qmin and s_qmax               as height_in,
                    obs_q between s_q25  and s_q75                as iqr_height,
                    abs(s_tmed/24.0 - obs_t)                      as d_time,
+                   abs(line_t - obs_t)                           as d_time_line,
+                   -- MAPTE needs a reference or it is just a window width.
+                   -- The null here is "a flood is coming inside this window
+                   -- and I know nothing about when": a peak time drawn
+                   -- uniformly from the window. For t ~ U(lo,hi) with the
+                   -- observation inside,
+                   --     E|t - obs| = ((obs-lo)^2 + (hi-obs)^2) / (2(hi-lo))
+                   -- which is exact per row, so no sampling is needed.
+                   case when obs_t between (winlo - init)
+                                       and (winhi - init + 1)
+                        then (pow(obs_t - (winlo - init), 2)
+                              + pow((winhi - init + 1) - obs_t, 2))
+                             / (2 * ((winhi - init + 1) - (winlo - init)))
+                   end                                           as d_time_ref,
                    -- the generous reading of the same test: the observation
                    -- has a DAY, not an instant, so let the whole day count
                    s_tmax >= obs_t*24.0 and s_tmin <= (obs_t+1)*24.0 as day_loose
@@ -583,6 +597,10 @@ def overview() -> dict:
             avg((obs_q > s_qmax)::int)            as above_all,
             avg((obs_q < s_qmin)::int)            as below_all,
             median(d_time)                        as dtime,
+            avg(d_time)                           as mapte,
+            avg(d_time_line)                      as mapte_line,
+            avg(d_time_ref)                       as mapte_ref,
+            1 - avg(d_time) / nullif(avg(d_time_ref), 0)   as mapte_skill,
             avg((d_time <= 1)::int)               as within1d,
             median((s_tmax - s_tmin)/24.0)        as tspread,
             median((s_t75  - s_t25 )/24.0)        as iqr_tspread,

@@ -1602,7 +1602,30 @@ function cardPeakBox(){
       <tr><td>Median timing error<div class="rowcap">median member peak vs observed, in
         days</div></td><td class="num">${x2(a.dtime)} d</td></tr>
       <tr><td>Timing error within one day</td><td class="num">${pc(a.within1d)}</td></tr>
+      <tr><td><b>MAPTE</b><div class="rowcap">mean absolute peak time error, median member
+        vs observed</div></td><td class="num">${x2(a.mapte)} d</td></tr>
+      <tr><td>MAPTE, uniform-in-window reference<div class="rowcap">what "a flood is coming
+        in this window, no idea when" scores</div></td>
+        <td class="num">${x2(a.mapte_ref)} d</td></tr>
+      <tr><td><b>Timing skill</b><div class="rowcap">1 − MAPTE ÷ reference; 0 is no better
+        than guessing inside the window</div></td>
+        <td class="num">${a.mapte_skill == null ? "—" : a.mapte_skill.toFixed(3)}</td></tr>
+      <tr><td>MAPTE, pointwise line<div class="rowcap">the collapsed line's own peak time,
+        for comparison</div></td><td class="num">${x2(a.mapte_line)} d</td></tr>
       </tbody></table>
+    <div class="warnbox"><b>A MAPTE on its own is a window width, not a result.</b>
+      These peaks are scored inside a flood window a few days wide, so an error
+      of ${x2(a.mapte)} days has to be read against the
+      ${x2(a.mapte_ref)} days that drawing a peak time at random from the same
+      window would score. The ratio is the only transferable number here, and it
+      says the ensemble's timing is
+      ${a.mapte_skill != null ? `${(100*a.mapte_skill).toFixed(0)}%` : "somewhat"}
+      better than knowing nothing about when.${a.mapte_line && a.mapte
+        ? ` Note the collapsed line scores ${x2(a.mapte_line)} days against the
+        median member's ${x2(a.mapte)} — flattening the ensemble into one line
+        costs timing accuracy as well as peak height.` : ""} MAPTE is the metric
+      Ehret &amp; Zehe (2011) benchmark the Series Distance against, for exactly
+      this reason.</div>
     <p class="cap">The median member's peak is
       ${a.p50_ratio != null ? `${x2(a.p50_ratio)}× the observed one — about
       ${(1/a.p50_ratio).toFixed(1)}× too small` : "far below the observed one"}, and
