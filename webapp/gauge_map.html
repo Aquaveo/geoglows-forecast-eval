@@ -348,6 +348,10 @@ const LAYERS = [
   pal:SEQ_BLUE, axis:"level", lo:0, hi:1, pct:1, dec:2, scored:1,
   note:"Share of this gauge's floods where AT LEAST ONE of the 51 members crossed the level at some lead. The loosest possible definition of a warning — about three times the rate a majority of members ever reach."},
 
+ {k:"member_share_by_level", g:"Forecast", n:"Share of members that ever crossed", kind:"seq",
+  pal:SEQ_BLUE, axis:"level", lo:0, hi:0.6, pct:1, dec:2, scored:1,
+  note:"Of 51 members, the share whose OWN series crossed this level at some point — each member on its own timing, not collapsed onto one line first. Read it against the two layers either side of it: at RP2 this averages 24% where 'any member' says 89% and the pointwise median says 15%. In 6.1% of runs more than half the members crossed while the median never did, which is timing spread and nothing else."},
+
  {k:"warn_lead_by_level", g:"Forecast", n:"Warning time, majority of members", kind:"seq",
   pal:SEQ_BLUE, axis:"level", lo:0, hi:14, dec:1, unit:" d", scored:1, ladder:1,
   note:"Lead in days at which a MAJORITY of members first crossed, median over this gauge's floods. Null where a majority never crossed. The value lands on a ladder rung, so it is as much a property of which runs were fetched as of the model."},

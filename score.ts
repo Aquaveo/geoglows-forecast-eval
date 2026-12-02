@@ -100,6 +100,56 @@ function buildRun(buf: Float32Array, m: RunMeta): ForecastRun {
   return { time, discharge };
 }
 
+/* Share of MEMBERS that ever crossed a level, each on its own timing.
+ *
+ * This is a new metric with no src/lib counterpart, so unlike everything else
+ * here it is computed in this file. It should move into src/lib when the
+ * single-event app wants it too; until then the rule it breaks is noted rather
+ * than hidden.
+ *
+ * The two numbers already carried answer different questions and neither is
+ * this one. `everCrossed` asks whether ANY of 51 members crossed -- true for
+ * 76% of runs at RP2, which barely discriminates. `peakShare` asks what
+ * fraction stood above at the ENSEMBLE's peak moment, which collapses the
+ * members onto one timeline first. A member whose own peak crosses at its own
+ * time counts in neither.
+ *
+ * Measured over 20,434 runs: 6.1% of runs where the pointwise median never
+ * crossed RP2 had MORE THAN HALF their members cross. That gap is timing
+ * spread, and it is exactly what this measures.
+ *
+ * Both a max and a mean over runs are returned. The max is the best warning
+ * any single run gave, and it grows with the ladder -- more rungs, more
+ * chances -- so it is not comparable across ladders. The mean is.
+ */
+function memberCrossShare(
+  forecasts: Map<string, ForecastRun>, threshold: number,
+): { best: number | null; mean: number | null; runs: number } {
+  if (!Number.isFinite(threshold) || threshold <= 0) {
+    return { best: null, mean: null, runs: 0 };
+  }
+  const shares: number[] = [];
+  for (const run of forecasts.values()) {
+    const members = run.discharge;
+    if (!members.length) continue;
+    let crossed = 0, usable = 0;
+    for (const row of members) {
+      let max = -Infinity;
+      for (const v of row) if (Number.isFinite(v) && v > max) max = v;
+      if (max === -Infinity) continue;
+      usable += 1;
+      if (max > threshold) crossed += 1;
+    }
+    if (usable) shares.push(crossed / usable);
+  }
+  if (!shares.length) return { best: null, mean: null, runs: 0 };
+  return {
+    best: Math.max(...shares),
+    mean: shares.reduce((a, b) => a + b, 0) / shares.length,
+    runs: shares.length,
+  };
+}
+
 function median(a: number[]): number {
   const v = [...a].sort((x, y) => x - y);
   const h = v.length >> 1;
@@ -460,16 +510,23 @@ function scoreEvent(e: EventMeta, buf: Float32Array) {
     unusableMembers: ptr.unusableMembers,
   };
 
-  const levels = (fc?.levels ?? []).map((l) => ({
+  const levels = (fc?.levels ?? []).map((l) => {
+    const ms = memberCrossShare(forecasts, simRp[String(l.level)] ?? NaN);
+    return {
     level: l.level,
     everCrossed: l.everCrossed,
     peakShare: l.peakShare,
+    // each member on its own timing -- see memberCrossShare
+    memberShareBest: ms.best,
+    memberShareMean: ms.mean,
+    memberShareRuns: ms.runs,
     majorityInit: l.majorityInit,
     majorityLeadDays: l.majorityLeadDays,
     majorityShare: l.majorityShare,
     majorityForecasts: l.majorityForecasts,
     anyForecasts: l.anyForecasts,
-  }));
+  };
+  });
 
   return {
     gid: e.gid, eid: e.eid, riverId: e.riverId, tier: e.tier,

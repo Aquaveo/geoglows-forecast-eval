@@ -157,6 +157,8 @@ def main() -> None:
             select r.gid, l.level, l.everCrossed as ever_crossed,
                    l.peakShare as peak_share,
                    l.majorityLeadDays as majority_lead_days,
+                   l.memberShareBest as member_share_best,
+                   l.memberShareMean as member_share_mean,
                    l.anyForecasts as any_forecasts
             from raw r, unnest(r.levels) as t(l) where {ok}
         """)
@@ -241,7 +243,8 @@ def main() -> None:
                    list(coalesce(p.n, 0) order by g.level)  as events_by_level,
                    list(p.share_crossed order by g.level)   as any_crossed_by_level,
                    list(p.mean_peak_share order by g.level) as peak_share_by_level,
-                   list(p.med_lead order by g.level)        as warn_lead_by_level
+                   list(p.med_lead order by g.level)        as warn_lead_by_level,
+                   list(p.mean_member_share order by g.level) as member_share_by_level
             from (select u.gid, l.level
                   from (select distinct gid from per_level) u
                   cross join (select unnest([{level_list}]) as level) l) g
@@ -249,6 +252,7 @@ def main() -> None:
                 select gid, level, count(*) as n,
                        avg(case when ever_crossed then 1.0 else 0.0 end) as share_crossed,
                        avg(peak_share) as mean_peak_share,
+                       avg(member_share_mean) as mean_member_share,
                        median(majority_lead_days) as med_lead
                 from per_level group by gid, level
             ) p on p.gid = g.gid and p.level = g.level

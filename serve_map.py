@@ -62,7 +62,8 @@ SCORE_COLS = [
 ARRAY_COLS_LEAD = ["crps_by_lead", "crpss_by_lead", "rps_by_lead",
                    "rpss_by_lead", "n_by_lead"]
 ARRAY_COLS_LEVEL = ["events_by_level", "any_crossed_by_level",
-                    "peak_share_by_level", "warn_lead_by_level"]
+                    "peak_share_by_level", "warn_lead_by_level",
+                    "member_share_by_level"]
 # Enum-coded: the page gets integer codes plus one list of the distinct values.
 ENUM_COLS = ["measures", "shareable", "river_status", "grade", "country",
              "provider", "fc_tier"]
