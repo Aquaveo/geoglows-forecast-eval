@@ -1022,8 +1022,9 @@ function spark(arr, title, xlab, ylab, how, rungs, xticks, domain){
 }
 
 /* =============================================== the overview (summary tab)
- * The whole comprehensive run on one page. Four panels, in the order the
- * questions get asked: how good overall, how good by lead, is it calibrated,
+ * The whole comprehensive run on one page. Six panels, in the order the
+ * questions get asked: how good overall, how good by lead, is the error in
+ * the spread or the centre, does it get the band right, is it calibrated,
  * which way does it miss.
  *
  * Chart rules this page keeps, because the alternative is a decorative chart:
@@ -1176,6 +1177,21 @@ function chartBar(o){
     </svg>`;
 }
 
+/* How thin is the sample? Everything on this page is conditional on it, so
+   it is stated in words at the top of each card rather than left to the
+   reader to work out from a pair count. */
+function sampleLine(){
+  const s = OVW.sample || {};
+  const n = s.inits || 0, want = s.planned || 0;
+  const d = x => x && x.length === 8
+    ? `${x.slice(0,4)}-${x.slice(4,6)}-${x.slice(6)}` : x;
+  const span = (s.first_init && s.last_init)
+    ? ` from ${d(s.first_init)} to ${d(s.last_init)}` : "";
+  const of = want && n < want ? ` of ${want} planned` : "";
+  return `<b>${n} init date${n===1?"":"s"}${of}</b>${span}, on the 4-day `
+       + `reforecast cadence, each forecasting ${s.horizon || 15} days ahead.`;
+}
+
 /* ---- panel 1: the scorecard ------------------------------------------- */
 function cardScorecard(){
   const h = OVW.head, p = OVW.pooled;
@@ -1199,9 +1215,13 @@ function cardScorecard(){
   ];
   return `<div class="card">
     <h3>The comprehensive run, in one table</h3>
-    <p class="cap">${(h.pairs||0).toLocaleString()} forecast–observation pairs at
-      ${(h.gauges||0).toLocaleString()} gauges, every day each gauge reported inside
-      the archive window — floods and quiet days alike.</p>
+    <p class="cap">${sampleLine()}
+      ${(h.pairs||0).toLocaleString()} forecast–observation pairs at
+      ${(h.gauges||0).toLocaleString()} gauges — every day each gauge reported that
+      one of those forecasts covered, floods and quiet days alike. Not the whole
+      archive window: the scored forecasts span about
+      ${((OVW.sample||{}).inits ? "five weeks" : "an unknown window")} of target
+      days, not ${(OVW.meta_span || "the full two and a half years")}.</p>
     <div class="warnbox"><b>Two numbers here reverse if you read only one column.</b>
       <br><br><b>Pooling.</b> The pooled column sums raw scores across gauges, so one
       river carrying a thousand cumecs outweighs a hundred small ones. It answers
@@ -1235,50 +1255,403 @@ function cardScorecard(){
 /* ---- panel 2: skill by lead day --------------------------------------- */
 function cardByLead(){
   const L = OVW.byLead, x = L.map(r => r.lead);
+  const s = OVW.sample || {};
+  const thin = !s.planned || (s.inits || 0) < s.planned * 0.25;
   const skill = chartLine({
     title: "Skill by lead day", x, xlab: "lead day", ylab: "skill score",
     ref: 0, refName: "no skill vs climatology", dec: 2,
     series: [
       {n: "CRPSS, pooled", v: L.map(r => r.crpss)},
       {n: "CRPSS, median", v: L.map(r => r.crpss_med)},
-      {n: "RPSS, flooded", v: L.map(r => r.rpss_med_wet)},
-    ]});
-  const disp = chartLine({
-    title: "Dispersion by lead day", x, xlab: "lead day",
-    ylab: "spread ÷ error", ref: 1, refName: "well dispersed", dec: 2,
-    series: [
-      {n: "median", v: L.map(r => r.sr_med)},
-      {n: "pooled", v: L.map(r => r.spread_ratio)},
     ]});
   return `<div class="card">
-    <h3>Skill and dispersion by lead day</h3>
-    <p class="cap">Every lead is scored from every init date, so these rest on the
-      same ${(OVW.head.pairs||0).toLocaleString()} pairs spread over 15 days —
-      there are no ladder rungs here and no lead is better sampled than another.</p>
+    <h3>Skill by lead day</h3>
+    <p class="cap">${sampleLine()} Every lead is scored from every init, so no
+      lead is better sampled than another — each rests on about
+      ${Math.round((OVW.head.pairs||0)/15).toLocaleString()} pairs.</p>
+    ${thin ? `<div class="warnbox"><b>Do not read the slope of these lines as
+      skill changing with lead.</b> Different leads score different <i>target
+      days</i>: lead 0 verifies near the init dates, lead 14 verifies two weeks
+      after them. On a short run those are different weather, and the confound
+      is larger than the lead effect — measured on this sample, holding the
+      target day fixed removed about 60% of the apparent improvement. The
+      reference moves with it: climatology, which knows nothing of any
+      forecast, falls by the same 14% across the axis. A lead effect can only
+      be read by comparing the same target day forecast from different
+      inits.</div>` : ""}
     <div class="ovwgrid">
       <div><h4>Skill against climatology</h4>${skill}
         <div class="sparkcap">Above the dashed line the forecast beats the gauge's own
-          seasonal climatology. All three are skill scores on one scale, which is why
-          they share an axis. The pooled and median CRPSS lines are the same quantity
-          computed two ways — the gap between them <i>is</i> the pooling effect.</div></div>
-      <div><h4>Is the ensemble honest about its own error?</h4>${disp}
-        <div class="sparkcap">One means the ensemble is as wide as its errors. Below
-          one it is over-confident. The typical gauge climbs from near zero to
-          ${(L[L.length-1].sr_med ?? 0).toFixed(2)} by day 14 — near zero at day 0
-          because all 51 members share one initial condition and are bit-identical
-          at step 0, so there is no spread yet to be honest about.</div></div>
+          seasonal climatology. The pooled and median CRPSS lines are the same
+          quantity computed two ways — the vertical gap between them <i>is</i> the
+          pooling effect, drawn to scale. Read the <b>level</b>, not the slope:
+          the slope mixes lead with target date.</div></div>
+      <div><h4>How to read it</h4>
+        <p class="cap">The two lines answer different questions.
+        <b>Pooled</b> sums raw scores across gauges, so a river carrying a
+        thousand cumecs outweighs a hundred small ones — it answers "across all
+        the water, how much of the error did the forecast remove". It is a
+        weighted mean of the per-gauge scores with each gauge's climatology
+        error as its weight, and that weight is concentrated: the heaviest 100
+        gauges of ${(OVW.head.gauges||0).toLocaleString()} carry about half of
+        it. <b>Median</b> answers "how does a typical gauge do" and gives the
+        Amazon and a creek one vote each.</p>
+        <p class="cap">Neither is wrong and the gap between them is the finding,
+        not a defect. What is <i>not</i> usable is a plain unweighted mean: skill
+        scores are unbounded below, a flat gauge where climatology is near
+        perfect scores in the millions negative, and one such gauge moves a mean
+        and cannot move a median.</p></div>
     </div>
     <details><summary>The numbers</summary>
       <table><thead><tr><th>Lead</th><th>Pairs</th><th>CRPS</th><th>CRPSS pooled</th>
-        <th>CRPSS median</th><th>RPSS flooded</th><th>Spread ÷ error</th></tr></thead><tbody>
+        <th>CRPSS median</th><th>Spread ÷ error</th></tr></thead><tbody>
         ${L.map(r => `<tr><td>day ${r.lead}</td>
           <td class="num">${(r.pairs||0).toLocaleString()}</td>
           <td class="num">${r.crps == null ? "—" : r.crps.toFixed(1)}</td>
           <td class="num">${r.crpss == null ? "—" : r.crpss.toFixed(3)}</td>
           <td class="num">${r.crpss_med == null ? "—" : r.crpss_med.toFixed(3)}</td>
-          <td class="num">${r.rpss_med_wet == null ? "—" : r.rpss_med_wet.toFixed(3)}</td>
           <td class="num">${r.sr_med == null ? "—" : r.sr_med.toFixed(3)}</td></tr>`).join("")}
       </tbody></table></details>
+  </div>`;
+}
+
+/* ---- panel 2c: where the error actually lives -------------------------
+ * A spread/error ratio below 1 is usually read as "under-dispersed, the
+ * ensemble is over-confident". That reading is wrong here and the chart used
+ * to assert it. An ensemble scores below 1 two ways: it is too narrow, OR its
+ * centre sits in the wrong place. Those need opposite fixes, so the split is
+ * drawn rather than left to the ratio.
+ *
+ *     MSE = bias^2 + variance-of-error
+ *
+ * Left panel: which of the two, as a share -- the two shares sum to 1 for
+ * every gauge, so their medians sum to 1 exactly and the chart cannot lie
+ * about the split. (The same split in cumecs is in the table, where it is
+ * clear the medians are taken separately and do NOT add to the total: the
+ * median of a sum is not the sum of the medians.)
+ *
+ * Right panel: the ratio against total error, and against the random part --
+ * the only part a wider ensemble could ever match.
+ */
+function cardSpread(){
+  const L = OVW.byLead, x = L.map(r => r.lead);
+  const sys = L.map(r => r.bias_share == null ? null : r.bias_share * 100);
+  const rnd = L.map(r => r.bias_share == null ? null : (1 - r.bias_share) * 100);
+  const last = L[L.length - 1] || {};
+  const cross = L.find(r => (r.sr_med_rand ?? 0) >= 0.99);
+
+  const split = chartLine({
+    title: "Where the squared error comes from", x, xlab: "lead day",
+    ylab: "share of mean squared error (%)", dec: 0,
+    series: [
+      {n: "systematic (centre in the wrong place)", v: sys},
+      {n: "random (what spread could cover)",       v: rnd},
+    ]});
+
+  const ratio = chartLine({
+    title: "Is the ensemble the right width?", x, xlab: "lead day",
+    ylab: "spread ÷ error", ref: 0.99, refName: "well dispersed", dec: 2,
+    series: [
+      {n: "÷ random error only", v: L.map(r => r.sr_med_rand)},
+      {n: "÷ total error",       v: L.map(r => r.sr_med)},
+    ]});
+
+  const pc = v => v == null ? "—" : (v * 100).toFixed(0) + "%";
+  return `<div class="card">
+    <h3>Is it the spread, or where the centre sits?</h3>
+    <p class="cap">Mean squared error splits exactly into a <b>systematic</b>
+      part — a standing offset between the ensemble mean and the gauge — and a
+      <b>random</b> part. Only the random part is something a wider ensemble
+      could cover. Widening an ensemble whose centre is in the wrong place
+      makes the ratio look better without making the forecast better, so the
+      two are separated here before any dispersion verdict is read.</p>
+    <div class="warnbox"><b>This chart cannot tell timing spread from value
+      spread.</b> The spread it plots is the variance across the 51 members
+      <i>on one target day</i>, so members that agree about the size of a peak
+      but disagree about its day enter as if they disagreed about the size. On
+      this run that disagreement is large: at the median flood run the members'
+      own peak times span 4.75 days, and the pointwise line loses 34% of the
+      peak height to the smearing. Two measurements say the standing offset is
+      nonetheless not a timing artefact — sliding the forecast ±3 days against
+      the gauge removes none of it (and a reversed-series control gains just as
+      much from the slide), and comparing each member's own peak <i>height</i>
+      with the observed peak, time factored out entirely, still leaves 45.8% of
+      observed peaks above every member. Timing spread is real and it is not
+      what this offset is. The <b>peak box</b> is the panel that scores timing
+      and amplitude on separate axes.</div>
+    ${(() => { const a = L[L.length-1]; return a && a.share_high_wet != null
+      ? `<div class="warnbox"><b>The offset points opposite ways in the two
+      regimes, and this chart pools them.</b> On quiet gauge-leads
+      ${(100*(a.share_high_dry ?? 0)).toFixed(0)}% of the offset runs
+      <i>high</i>; on gauge-leads that crossed RP2 only
+      ${(100*(a.share_high_wet ?? 0)).toFixed(0)}% does — the other
+      ${(100*(1-(a.share_high_wet ?? 0))).toFixed(0)}% runs <i>low</i>, by a
+      median of ${Math.abs(a.bias_med_wet ?? 0).toFixed(1)} m³/s. Squaring
+      throws the sign away, so the "systematic" share above is the size of the
+      offset and never its direction. 98% of the rows behind it are quiet
+      ones.</div>` : ""; })()}
+    <div class="warnbox">The sample bias is measured on
+      ${(OVW.sample||{}).inits || 6} init dates, and a bias estimated from few
+      cases is inflated by its own noise — E[bias&#770;²] = bias² + σ²/n. The
+      shares below use the corrected estimator (n·bias&#770;² − MSE)/(n−1),
+      floored at zero, which costs about 5 points against the raw figure. The
+      verdict is the same either way; this is the version that can be quoted.</div>
+    <div class="ovwgrid">
+      <div><h4>Which kind of error is it?</h4>${split}
+        <div class="sparkcap">The two shares sum to 100% at every gauge, so they
+          sum to 100% here. Systematic error is
+          ${pc(L[0].bias_share)} of the typical gauge's squared error at day 0 and
+          ${pc(last.bias_share)} by day 14 — <b>most of the error is the centre
+          being in the wrong place</b>, and it grows rather than washing out.
+          No amount of ensemble spread removes it.</div></div>
+      <div><h4>Is the ensemble the right width?</h4>${ratio}
+        <div class="sparkcap">Against <i>total</i> error the ensemble looks far too
+          narrow (${(last.sr_med ?? 0).toFixed(2)} at day 14, below the dashed
+          line). Against the <i>random</i> part — the only part width could ever
+          match — it crosses well-dispersed at about day
+          ${cross ? cross.lead : "—"} and reaches
+          ${(last.sr_med_rand ?? 0).toFixed(2)} by day 14. The ensemble is not
+          over-confident. It is, if anything, too wide, around a centre that is
+          in the wrong place.</div>
+        <div class="sparkcap">The dashed line is 0.99, not 1: with
+          ${(OVW.head||{}).members || 51} members a well-dispersed ensemble
+          targets √(m/(m+1)) = 0.990, not 1.000 (Fortin et al. 2014).</div></div>
+    </div>
+    <details><summary>The numbers</summary>
+      <p class="cap">Medians over gauges, in m³/s. Each column is its own median,
+        so systematic and random do <b>not</b> combine to the total — the median
+        of a sum is not the sum of the medians. Use the shares for the split.</p>
+      <table><thead><tr><th>Lead</th><th>Spread</th><th>Total error</th>
+        <th>Systematic</th><th>Random</th><th>Systematic share</th>
+        <th>Spread ÷ total</th><th>Spread ÷ random</th>
+        <th>Runs high, quiet</th><th>Runs high, flooded</th></tr></thead><tbody>
+        ${L.map(r => `<tr><td>day ${r.lead}</td>
+          <td class="num">${r.e_spread == null ? "—" : r.e_spread.toFixed(2)}</td>
+          <td class="num">${r.e_total == null ? "—" : r.e_total.toFixed(2)}</td>
+          <td class="num">${r.e_systematic == null ? "—" : r.e_systematic.toFixed(2)}</td>
+          <td class="num">${r.e_random == null ? "—" : r.e_random.toFixed(2)}</td>
+          <td class="num">${pc(r.bias_share)}</td>
+          <td class="num">${r.sr_med == null ? "—" : r.sr_med.toFixed(3)}</td>
+          <td class="num">${r.sr_med_rand == null ? "—" : r.sr_med_rand.toFixed(3)}</td>
+          <td class="num">${pc(r.share_high_dry)}</td>
+          <td class="num">${pc(r.share_high_wet)}</td></tr>`).join("")}
+      </tbody></table></details>
+  </div>`;
+}
+
+/* ---- panel 2b: RPSS, which runs on its own sample ---------------------
+ * RPSS used to ride on the skill chart. It cannot: there the CRPSS lines rest
+ * on ~21,500 gauges and this one on 297-528, a 40x difference with nothing on
+ * the chart to show it. The count panel beside it exists for that reason.
+ *
+ * The line is the median over gauges that crossed RP2 at least once. The
+ * unconditional median is +0.77 and is an artefact -- see the warnbox.
+ */
+function cardRpss(){
+  const L = OVW.byLead, x = L.map(r => r.lead);
+  const nWet = L.map(r => r.flooded || 0);
+  const triv = (OVW.head || {}).rpss_trivial;
+  const all = (OVW.head || {}).gauges || 0;
+  const last = nWet[nWet.length - 1], first = nWet[0] || 1;
+
+  const line = chartLine({
+    title: "RPSS by lead day, gauges that flooded", x, xlab: "lead day",
+    ylab: "RPSS", ref: 0, refName: "no skill vs climatology", dec: 3,
+    series: [{n: "median, gauges that flooded", v: L.map(r => r.rpss_med_wet)}]});
+
+  const counts = chartBar({
+    w: 400, h: 240, v: nWet, hi: Math.max(...nWet, 1),
+    title: "Gauges behind each point", dec: 0,
+    xlab: "lead day", ylab: "gauges that flooded",
+    xticks: [0, 4, 8, 12, 14].map(i => ({i, t: String(i)})),
+    lab: (i, v) => `day ${i}: ${v.toLocaleString()} gauges crossed RP2`,
+    color: () => "#9ec5f4",
+  });
+
+  return `<div class="card">
+    <h3>Does it get the flood category right?</h3>
+    <p class="cap">Ranked probability skill score over four ordered bands —
+      below RP2, RP2–5, RP5–10, above RP10. Where CRPSS asks how far off the
+      forecast was in cumecs, this asks whether it put its probability in the
+      right band. It has its own card because it runs on its own sample.</p>
+    <div class="warnbox"><b>Read only the conditioned line.</b> On a gauge that
+      never floods every member sits in the bottom band every day, so its RPS is
+      <i>exactly</i> zero while climatology keeps a sliver of probability on the
+      upper bands — RPSS = 1 − 0/ref = 1, a perfect score on a river where
+      nothing happened.
+      ${triv ? `<b>${triv.toLocaleString()} of ${all.toLocaleString()} gauges
+      (${(100*triv/all).toFixed(0)}%)</b> score exactly 1.0 that way` :
+      `Roughly half the gauges score exactly 1.0 that way`}, and the
+      unconditional median sits inside that pile. The line below is the median
+      over gauges that actually crossed RP2.</div>
+    <div class="ovwgrid">
+      <div><h4>Skill against climatology</h4>${line}
+        <div class="sparkcap">Above the dashed line the forecast beats the gauge's
+          own seasonal climatology at placing the flood in the right band. It sits
+          just below the line at every lead: on the gauges where the categories
+          were actually exercised, the forecast is marginally <i>worse</i> than
+          climatology, not better.</div></div>
+      <div><h4>Gauges behind each point</h4>${counts}
+        <div class="sparkcap">Each bar is how many gauges crossed RP2 at that lead
+          and could therefore contribute. It falls from ${first.toLocaleString()}
+          at day 0 to ${last.toLocaleString()} at day 14 — a
+          ${(100*(1-last/first)).toFixed(0)}% drop, because later leads reach
+          further past the end of the scored window. Every CRPSS point on the
+          card above rests on about
+          ${Math.round((L[0].gauges||0)/1000).toLocaleString()},000.</div></div>
+    </div>
+    <details><summary>The numbers</summary>
+      <table><thead><tr><th>Lead</th><th>Gauges that flooded</th>
+        <th>RPSS median, flooded</th><th>RPSS pooled, all gauges</th></tr></thead><tbody>
+        ${L.map(r => `<tr><td>day ${r.lead}</td>
+          <td class="num">${(r.flooded||0).toLocaleString()}</td>
+          <td class="num">${r.rpss_med_wet == null ? "—" : r.rpss_med_wet.toFixed(3)}</td>
+          <td class="num">${r.rpss == null ? "—" : r.rpss.toFixed(3)}</td></tr>`).join("")}
+      </tbody></table></details>
+  </div>`;
+}
+
+/* ---- panel 2d: the peak box -------------------------------------------
+ * Zappa, Fundel & Jaun (2013); definitions as in Giordani, Zappa & Rotach,
+ * Atmosphere 11(1):2 (2020) section 2.5.1.
+ *
+ * This is the ONLY panel on the page that scores timing and amplitude
+ * separately. Every other score here is computed at a fixed verification
+ * time, so members that agree about the size of a peak and disagree about its
+ * day are scored as if they disagreed about the size. Here each member keeps
+ * its OWN peak -- a (time, height) point, never collapsed -- and the two axes
+ * are tested one at a time.
+ *
+ * The containment test places the observed peak at the START of its day
+ * (obs_t*24). Letting the whole observed DAY count instead moves day
+ * containment from 84.8% to 93.9%; both are reported, because which one is
+ * right depends on whether the gauge reading is an instant or a daily value.
+ */
+function cardPeakBox(){
+  const P = OVW.peakbox;
+  if (!P || !P.all || !P.all.runs)
+    return `<div class="card"><h3>The peak box</h3>
+      <p class="cap">No peak-box table in this run.</p></div>`;
+  const a = P.all;
+  const L = (P.byLead || []).filter(r => r.runs >= 200);
+  const T = P.byLeadToPeak || [];
+  const pc = v => v == null ? "—" : (v * 100).toFixed(1) + "%";
+  const x2 = v => v == null ? "—" : v.toFixed(2);
+
+  const byLead = L.length ? chartLine({
+    title: "Peak-box containment by lead day", x: L.map(r => r.lead),
+    xlab: "lead day", ylab: "share of runs contained", dec: 2,
+    series: [
+      {n: "timing caught",    v: L.map(r => r.day_in)},
+      {n: "height caught",    v: L.map(r => r.height_in)},
+      {n: "both",             v: L.map(r => r.hit)},
+    ]}) : '<div class="empty">No per-lead peak boxes.</div>';
+
+  const clipped = T.filter(r => r.room_before < 2 || r.room_after < 2)
+                   .map(r => r.d);
+  const full = T.filter(r => r.room_before >= 2 && r.room_after >= 2).map(r => r.d);
+  const byNear = T.length ? chartLine({
+    title: "Member disagreement about timing, by how far ahead the forecast started",
+    x: T.map(r => r.d), xlab: "days from forecast start to the observed peak",
+    ylab: "spread in member peak time (days)", dec: 2,
+    series: [
+      {n: "full inter-quartile range", v: T.map(r => r.tiqr)},
+      {n: "upper half only",           v: T.map(r => r.tiqr_hi)},
+    ]}) : '<div class="empty">No peak boxes on a fixed window.</div>';
+
+  return `<div class="card">
+    <h3>The peak box: when, and how big, on separate axes</h3>
+    <p class="cap">Zappa, Fundel &amp; Jaun (2013). Each of the 51 members keeps
+      <i>its own</i> peak — a time and a height — and is never collapsed into a
+      line first. The box brackets those points, and the observed peak is tested
+      against the two axes one at a time. <b>This is the only panel here that can
+      tell a forecast that was late from one that was small</b>; everything else
+      on this page is scored at a fixed verification time, where those two look
+      identical. ${(a.runs||0).toLocaleString()} forecast runs over
+      ${(P.gauges||0).toLocaleString()} gauges.</p>
+    <div class="warnbox"><b>The two axes disagree sharply, and that is the
+      result.</b> The box catches <b>when</b> the flood arrived
+      ${pc(a.day_in)} of the time (${pc(a.day_loose)} if the observed reading is
+      read as a whole day rather than an instant), but catches <b>how big</b> it
+      was only ${pc(a.height_in)} of the time. ${pc(a.above_all)} of observed
+      peaks are above <i>every one</i> of the 51 members — a magnitude no member
+      reached at any time in the window, which no amount of timing tolerance can
+      explain. The model knows roughly when; it is systematically wrong about
+      how much.</div>
+    <table><thead><tr><th>Peak box</th><th class="num">Share of runs</th></tr></thead>
+      <tbody>
+      <tr><td>Timing caught<div class="rowcap">observed peak time inside the members' full
+        range</div></td><td class="num">${pc(a.day_in)}</td></tr>
+      <tr><td>Timing caught, whole-day reading<div class="rowcap">the generous version of
+        the same test</div></td><td class="num">${pc(a.day_loose)}</td></tr>
+      <tr><td>Height caught<div class="rowcap">observed peak height inside the members'
+        full range</div></td><td class="num">${pc(a.height_in)}</td></tr>
+      <tr><td>Both caught<div class="rowcap">the peak box "hit"</div></td>
+        <td class="num">${pc(a.hit)}</td></tr>
+      <tr><td>Both caught, inner box<div class="rowcap">inside the 25–75% box, not the
+        full range</div></td><td class="num">${pc(a.iqr_hit)}</td></tr>
+      <tr><td>Observed peak above every member<div class="rowcap">an amplitude failure
+        timing cannot explain</div></td><td class="num">${pc(a.above_all)}</td></tr>
+      <tr><td>Observed peak below every member</td><td class="num">${pc(a.below_all)}</td></tr>
+      <tr><td>Median member's peak ÷ observed peak<div class="rowcap">1.00 would be
+        unbiased</div></td><td class="num">${x2(a.p50_ratio)}</td></tr>
+      <tr><td>Highest member's peak ÷ observed peak<div class="rowcap">the best case the
+        ensemble offered</div></td><td class="num">${x2(a.p100_ratio)}</td></tr>
+      <tr><td>Pointwise line's peak ÷ observed peak<div class="rowcap">what the collapsed
+        median line would have shown</div></td><td class="num">${x2(a.line_ratio)}</td></tr>
+      <tr><td>Median timing error<div class="rowcap">median member peak vs observed, in
+        days</div></td><td class="num">${x2(a.dtime)} d</td></tr>
+      <tr><td>Timing error within one day</td><td class="num">${pc(a.within1d)}</td></tr>
+      </tbody></table>
+    <p class="cap">The median member's peak is
+      ${a.p50_ratio != null ? `${x2(a.p50_ratio)}× the observed one — about
+      ${(1/a.p50_ratio).toFixed(1)}× too small` : "far below the observed one"}, and
+      collapsing the members into one line costs a further
+      ${a.p50_ratio && a.line_ratio
+        ? `${(100*(1 - a.line_ratio/a.p50_ratio)).toFixed(0)}%` : "large share"}
+      of what little height was left. That second number is the price of the
+      pointwise construction, not of the model.</p>
+    <div class="ovwgrid">
+      <div><h4>Does either axis improve with lead?</h4>${byLead}
+        <div class="sparkcap">Share of runs whose observed peak fell inside the box.
+          The timing line sits far above the height line at every lead, and the gap
+          does not close — the ensemble is not trading one for the other.</div></div>
+      <div><h4>Do the members agree more as the flood nears?</h4>${byNear}
+        <div class="sparkcap">The window is held at 5 days wide, so the members
+          have the same room to spread${full.length ? ` at every point from day
+          ${full[0]} to day ${full[full.length-1]}` : ""} — two days each side of
+          the peak. Timing spread grows about a quarter of a day for every extra
+          day of lead.${clipped.length ? ` <b>Days
+          ${clipped.join(", ")} are not comparable</b>: the window is clipped by
+          the forecast horizon there, early on because it cannot reach back
+          before the forecast started and late on because it cannot reach past
+          day 14. Those points are <b>truncated, not small</b>, and the turn-down
+          at the right-hand end is the clipping, not the members agreeing
+          again.` : ""}</div></div>
+    </div>
+    <details><summary>The numbers</summary>
+      <table><thead><tr><th>Lead</th><th>Runs</th><th>Timing caught</th>
+        <th>Height caught</th><th>Both</th><th>Above all members</th>
+        <th>Median member ÷ observed</th></tr></thead><tbody>
+        ${L.map(r => `<tr><td>day ${r.lead}</td>
+          <td class="num">${(r.runs||0).toLocaleString()}</td>
+          <td class="num">${pc(r.day_in)}</td>
+          <td class="num">${pc(r.height_in)}</td>
+          <td class="num">${pc(r.hit)}</td>
+          <td class="num">${pc(r.above_all)}</td>
+          <td class="num">${x2(r.p50_ratio)}</td></tr>`).join("")}
+      </tbody></table>
+      ${(P.byRp||[]).length ? `<table><thead><tr><th>Return period</th><th>Runs</th>
+        <th>Timing caught</th><th>Height caught</th><th>Both</th>
+        <th>Above all members</th></tr></thead><tbody>
+        ${P.byRp.map(r => `<tr><td>RP${r.rp}</td>
+          <td class="num">${(r.runs||0).toLocaleString()}</td>
+          <td class="num">${pc(r.day_in)}</td>
+          <td class="num">${pc(r.height_in)}</td>
+          <td class="num">${pc(r.hit)}</td>
+          <td class="num">${pc(r.above_all)}</td></tr>`).join("")}
+        </tbody></table>` : ""}
+    </details>
   </div>`;
 }
 
@@ -1498,7 +1871,8 @@ async function renderOverview(){
       <p class="cap">${(OVW && OVW.why) || "not available"}</p></div>`;
     return;
   }
-  el.innerHTML = cardScorecard() + cardByLead() + cardReliability() + cardRank();
+  el.innerHTML = cardScorecard() + cardByLead() + cardSpread() + cardRpss()
+               + cardPeakBox() + cardReliability() + cardRank();
   const sl = $("ovwLevel"), sd = $("ovwLead");
   if (sl) sl.onchange = e => { ovwLevel = e.target.value; renderOverview(); };
   if (sd) sd.onchange = e => { ovwLead = e.target.value; renderOverview(); };

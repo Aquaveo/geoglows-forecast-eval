@@ -55,6 +55,8 @@ BOXES = Path(os.environ.get("GAUGE_EVAL_BOXES", str(C.OUT / "boxes_grid.parquet"
 # The same applies to the two tables behind the overview page. They are
 # written by the grid scorer, beside the boxes, and the map's own run
 # directory is usually somewhere else entirely.
+PEAKBOX = Path(os.environ.get("GAUGE_EVAL_PEAKBOX",
+                              str(C.OUT / "peakbox.parquet")))
 GRID_DIR = Path(os.environ.get("GAUGE_EVAL_GRID_DIR", str(BOXES.parent)))
 RELIABILITY = GRID_DIR / "reliability_grid.parquet"
 SCORES_GRID = GRID_DIR / "scores_grid.parquet"
@@ -70,6 +72,11 @@ GAUGE_COLS = [
 GRID_COLS = [
     "grid_pairs", "grid_crpss", "grid_rpss", "grid_spread_ratio",
     "grid_bss_rp2", "grid_base_rp2", "grid_rank_below", "grid_rank_above",
+    # peak box: timing and amplitude on separate axes, which is the whole
+    # point of it -- every other score here mixes the two into one number
+    "pb_runs", "pb_events", "pb_hit", "pb_iqr_hit", "pb_day_in", "pb_height_in",
+    "pb_above_all", "pb_below_all", "pb_dtime", "pb_within1d", "pb_tspread",
+    "pb_iqr_tspread", "pb_p50_ratio", "pb_p100_ratio", "pb_line_ratio",
 ]
 GRID_ARRAYS = ["grid_crps_by_lead", "grid_crpss_by_lead", "grid_rpss_by_lead"]
 
@@ -296,7 +303,7 @@ def gauge_boxes(gid: int) -> dict:
 # 1,917,252 forecast-observation pairs into 1,917,000 -- fine for a score,
 # wrong for the sample size the reader uses to judge it.
 COUNTS = {"gauges", "pairs", "n", "events", "bss_n", "flooded", "rpss_trivial",
-          "lead", "n_ref", "rps_n"}
+          "lead", "n_ref", "rps_n", "runs", "rp", "d"}
 
 
 def keep(name, v):
@@ -343,7 +350,30 @@ def overview() -> dict:
     f = f"read_parquet('{SCORES_GRID}')"
 
     # -- skill by lead, pooled and per-gauge-median side by side -----------
+    #
+    # `split` decomposes each gauge-lead's mean squared error into the part a
+    # wider ensemble could fix and the part it could not:
+    #
+    #     MSE = bias^2 + variance-of-error
+    #
+    # with the sample bias squared corrected for its own sampling noise.
+    # E[bias_hat^2] = bias^2 + sigma^2/n, so on n=6 init dates the raw
+    # bias_hat^2 overstates the systematic part by about a sixth of the random
+    # part; the unbiased estimator is (n*bias_hat^2 - mse)/(n-1), floored at
+    # zero. Uncorrected the median bias share reads 62-74%, corrected 55-69%.
+    # The conclusion survives either way, but the corrected one is the one that
+    # can be quoted.
     by_lead = con.execute(f"""
+        with split as (
+          select *,
+                 sum_err2 / nullif(n, 0)                      as mse,
+                 (sum_fc - sum_obs) / nullif(n, 0)            as bias_hat,
+                 sqrt(sum_var / nullif(n, 0))                 as sprd,
+                 greatest((n * pow((sum_fc - sum_obs) / nullif(n, 0), 2)
+                           - sum_err2 / nullif(n, 0)) / nullif(n - 1, 0), 0)
+                                                              as bias2
+          from {f}
+        )
         select lead,
                count(*)                                        as gauges,
                sum(n)                                          as pairs,
@@ -377,8 +407,45 @@ def overview() -> dict:
                median(case when sum_err2 > 0
                            then sqrt(sum_var / nullif(n, 0))
                                   / nullif(sqrt(sum_err2 / nullif(n, 0)), 0) end)
-                                                               as sr_med
-        from {f} group by lead order by lead""").df()
+                                                               as sr_med,
+               -- THE SAME RATIO WITH EACH GAUGE'S OWN MEAN BIAS TAKEN OUT.
+               -- MSE = bias^2 + variance-of-error, and at the median gauge
+               -- bias^2 is 50.9% of it. A spread/error ratio below one is
+               -- therefore not evidence of under-dispersion: debiased it comes
+               -- out ABOVE one. Both are drawn so the difference is visible
+               -- rather than asserted.
+               median(case when sum_err2 / nullif(n, 0)
+                             - pow((sum_fc - sum_obs) / nullif(n, 0), 2) > 0
+                           then sqrt(sum_var / nullif(n, 0))
+                                / sqrt(sum_err2 / nullif(n, 0)
+                                       - pow((sum_fc - sum_obs) / nullif(n, 0), 2))
+                      end)                                     as sr_med_debias,
+
+               -- THE SAME SPLIT IN CUMECS, so a reader can see WHICH of the
+               -- two the error is made of rather than inferring it from a
+               -- ratio. All four are medians over gauges, in m3/s:
+               median(sprd)                                    as e_spread,
+               median(sqrt(mse))                               as e_total,
+               median(sqrt(bias2))                             as e_systematic,
+               median(sqrt(greatest(mse - bias2, 0)))          as e_random,
+               median(bias2 / nullif(mse, 0))                  as bias_share,
+               -- and the honest dispersion ratio: spread against the random
+               -- part only, which is the only part spread could ever match
+               median(case when mse - bias2 > 0
+                           then sprd / sqrt(mse - bias2) end)  as sr_med_rand,
+               avg((bias_hat > 0)::int)                        as share_high,
+               -- THE OFFSET POINTS OPPOSITE WAYS IN THE TWO REGIMES, and the
+               -- median over all gauge-leads is 98% quiet ones, so the single
+               -- "systematic share" above hides a sign flip. Split it.
+               avg(case when bs_sumo_rp2 > 0 then (bias_hat > 0)::int end)
+                                                               as share_high_wet,
+               avg(case when bs_sumo_rp2 = 0 then (bias_hat > 0)::int end)
+                                                               as share_high_dry,
+               median(case when bs_sumo_rp2 > 0 then bias_hat end)
+                                                               as bias_med_wet,
+               median(case when bs_sumo_rp2 = 0 then bias_hat end)
+                                                               as bias_med_dry
+        from split where n >= 2 group by lead order by lead""").df()
 
     # -- the headline, each score computed per gauge first then pooled -----
     head = con.execute(f"""
@@ -389,6 +456,10 @@ def overview() -> dict:
                  1 - sum(rps)/nullif(sum(rps_ref),0)   as rpss,
                  sqrt(sum(sum_var)/nullif(sum(n),0))
                    / nullif(sqrt(sum(sum_err2)/nullif(sum(n),0)),0) as sr,
+                 sum(sum_var)                            as v,
+                 sum(sum_err2)/nullif(sum(n),0)          as mse,
+                 pow((sum(sum_fc)-sum(sum_obs))/nullif(sum(n),0), 2) as bias2,
+                 (sum(sum_fc)-sum(sum_obs))/nullif(sum(n),0)         as bias,
                  sum(bs_rp2)/nullif(sum(bs_n_rp2),0)     as bs,
                  sum(bs_sumo_rp2)/nullif(sum(bs_n_rp2),0) as base,
                  sum(bs_sumo_rp2)                        as ev,
@@ -401,6 +472,11 @@ def overview() -> dict:
                median(sr)                                 as sr_med,
                median(case when base > 0 and base < 1
                            then 1 - bs / (base * (1 - base)) end) as bss_med,
+               median(bias2 / nullif(mse, 0))                     as bias_share,
+               median(case when mse - bias2 > 0
+                           then sqrt(v / nullif(n, 0)) / sqrt(mse - bias2) end)
+                                                                  as sr_med_debias,
+               avg((bias > 0)::int)                               as share_high,
                count(case when base > 0 and base < 1 then 1 end)  as bss_n,
                -- RPSS IS DEGENERATE ON A QUIET GAUGE AND THE MEDIAN HIDES IT.
                -- Half of these gauges never put a single member above RP2 and
@@ -476,8 +552,112 @@ def overview() -> dict:
                                "events": sum(v["events"] for v in per_lead.values())}
             brier[str(rp)] = per_lead
 
+    # -- the peak box, pooled and split by lead and by return period -------
+    #
+    # Pooling is right here for the same reason it is right for the rank
+    # histogram: every one of these is a share or a ratio, not a discharge, so
+    # a big river and a small one contribute one run each.
+    pb: dict = {}
+    if PEAKBOX.exists():
+        pf = f"read_parquet('{PEAKBOX}')"
+        base = """
+          with r as (
+            select *,
+                   s_tmin <= obs_t*24.0 and s_tmax >= obs_t*24.0 as day_in,
+                   s_t25  <= obs_t*24.0 and s_t75  >= obs_t*24.0 as iqr_day,
+                   obs_q between s_qmin and s_qmax               as height_in,
+                   obs_q between s_q25  and s_q75                as iqr_height,
+                   abs(s_tmed/24.0 - obs_t)                      as d_time,
+                   -- the generous reading of the same test: the observation
+                   -- has a DAY, not an instant, so let the whole day count
+                   s_tmax >= obs_t*24.0 and s_tmin <= (obs_t+1)*24.0 as day_loose
+            from PF where obs_q > 0)
+        """.replace("PF", pf)
+        agg = """
+            count(*)                              as runs,
+            avg((day_in and height_in)::int)      as hit,
+            avg((iqr_day and iqr_height)::int)    as iqr_hit,
+            avg(day_in::int)                      as day_in,
+            avg(day_loose::int)                   as day_loose,
+            avg(height_in::int)                   as height_in,
+            avg((obs_q > s_qmax)::int)            as above_all,
+            avg((obs_q < s_qmin)::int)            as below_all,
+            median(d_time)                        as dtime,
+            avg((d_time <= 1)::int)               as within1d,
+            median((s_tmax - s_tmin)/24.0)        as tspread,
+            median((s_t75  - s_t25 )/24.0)        as iqr_tspread,
+            median(winw)                          as winw,
+            median(s_qmed/nullif(obs_q,0))        as p50_ratio,
+            median(s_q75 /nullif(obs_q,0))        as p75_ratio,
+            median(s_qmax/nullif(obs_q,0))        as p100_ratio,
+            median(line_q/nullif(obs_q,0))        as line_ratio,
+            median(subratio)                      as subratio
+        """
+        pb["all"] = {k: keep(k, v) for k, v in
+                     con.execute(base + f"select {agg} from r").df()
+                     .iloc[0].to_dict().items()}
+        pb["byLead"] = [{k: keep(k, v) for k, v in row.items()} for row in
+                        con.execute(base + f"select lead, {agg} from r "
+                                    "group by lead having count(*) >= 200 "
+                                    "order by lead").df().to_dict("records")]
+        pb["byRp"] = [{k: keep(k, v) for k, v in row.items()} for row in
+                      con.execute(base + f"select rp, {agg} from r "
+                                  "group by rp order by rp").df().to_dict("records")]
+        # -- how the MEMBERS' disagreement about timing closes in ---------
+        #
+        # The x axis here is NOT lead day: it is obs_t, how far ahead of the
+        # observed peak the forecast started. That is the axis the question
+        # "does the ensemble sharpen as the flood approaches" actually lives on.
+        #
+        # The window is clipped to the forecast horizon, so it must be held
+        # fixed or the geometry does the talking: a run whose peak sits at the
+        # window edge has nowhere to spread. Fixing winw=5 leaves 2 days of
+        # window each side of the peak for every row with obs_t >= 2. Below
+        # that the window cannot reach back before the init, so room_before
+        # shrinks and the IQR is TRUNCATED, not small -- the page marks those
+        # points rather than dropping them.
+        pb["byLeadToPeak"] = [{k: keep(k, v) for k, v in row.items()} for row in
+            con.execute(base + """
+              select obs_t::int                             as d,
+                     count(*)                               as runs,
+                     median((s_t75 - s_t25 )/24.0)          as tiqr,
+                     median((s_t75 - s_tmed)/24.0)          as tiqr_hi,
+                     median((s_q75 - s_q25)/nullif(s_qmed,0)) as viqr,
+                     median(obs_t - (winlo - init))         as room_before,
+                     median((winhi - init) - obs_t)         as room_after
+              from r where winw = 5
+              group by 1 having count(*) >= 200 order by 1""")
+            .df().to_dict("records")]
+
+        pb["gauges"] = int(con.execute(
+            f"select count(distinct gid) from {pf} where obs_q > 0").fetchone()[0])
+
+    # WHAT SAMPLE IS THIS? The scorer records it; older files predate that, so
+    # fall back on max(n) at one lead -- a gauge reporting on every scored date
+    # contributes exactly one pair per init date, so the maximum IS the count.
+    meta = pq.read_schema(SCORES_GRID).metadata or {}
+    inits = meta.get(b"inits")
+    sample = {
+        "inits": int(inits) if inits else int(
+            con.execute(f"select max(n) from {f} where lead = 7").fetchone()[0] or 0),
+        "first_init": (meta.get(b"first_init") or b"").decode() or None,
+        "last_init": (meta.get(b"last_init") or b"").decode() or None,
+        "planned": 229,
+        # days of the month the plan fires on -- the IFS reforecast cadence,
+        # not a daily run; see s3b_plan_all.GRID_DAYS
+        "cadence": [1, 5, 9, 13, 17, 21, 25, 29],
+        "horizon": 15,
+    }
+    if sample["first_init"] is None:
+        stems = sorted(x.stem for x in (GRID_DIR / "extracts").glob("*.npz"))[:sample["inits"]]
+        if stems:
+            sample["first_init"], sample["last_init"] = stems[0], stems[-1]
+            sample["reconstructed"] = True
+
     _overview = {
         "ok": True,
+        "sample": sample,
+        "peakbox": pb,
         "leads": [int(x) for x in by_lead.lead],
         "byLead": [{k: keep(k, v) for k, v in row.items()}
                    for row in by_lead.to_dict("records")],
@@ -490,6 +670,50 @@ def overview() -> dict:
         "dates": len(list(GRID_DIR.glob("extracts/*.npz"))) or None,
     }
     return _overview
+
+
+def gauge_peakbox(gid: int) -> dict:
+    """One gauge's largest flood, drawn as Zappa's peak box at each lead.
+
+    The figure is per-FORECAST, not per-gauge: each run of the same event gives
+    one outer box, one IQR box and one median point, and watching them move as
+    the lead shortens is the thing the method exists to show. So the panel picks
+    the gauge's biggest observed peak and draws every run that forecast it.
+
+    Times come back in days RELATIVE TO THE OBSERVED PEAK, so the observation
+    sits at zero and a box straddling the vertical line got the timing right.
+    """
+    if not PEAKBOX.exists():
+        return {"ok": False}
+    con = duckdb.connect()
+    ev = con.execute(
+        f"select eid, max(obs_q) as obs_q, max(rp) as rp, count(*) as runs "
+        f"from read_parquet('{PEAKBOX}') where gid = ? and obs_q > 0 "
+        f"group by eid order by obs_q desc limit 1", [gid]).df()
+    if ev.empty:
+        return {"ok": False}
+    eid = float(ev.eid.iloc[0])
+    df = con.execute(
+        f"""select lead, init, nmem, obs_q, obs_t, line_q, line_t,
+                   s_tmin, s_t25, s_tmed, s_t75, s_tmax,
+                   s_qmin, s_q25, s_qmed, s_q75, s_qmax
+            from read_parquet('{PEAKBOX}')
+            where gid = ? and eid = ? order by lead""", [gid, eid]).df()
+    runs = []
+    for r in df.itertuples():
+        runs.append({
+            "lead": int(r.lead),
+            "nmem": int(r.nmem),
+            # hours from init -> days from the observed peak
+            "t": [r4(getattr(r, f"s_t{k}") / 24.0 - r.obs_t)
+                  for k in ("min", "25", "med", "75", "max")],
+            "q": [r4(getattr(r, f"s_q{k}"))
+                  for k in ("min", "25", "med", "75", "max")],
+            "line_q": r4(r.line_q),
+            "line_t": r4(float(r.line_t) - float(r.obs_t)),
+        })
+    return {"ok": True, "eid": eid, "rp": int(ev.rp.iloc[0]),
+            "obs_q": r4(float(ev.obs_q.iloc[0])), "runs": runs}
 
 
 def gauge_detail(gid: int) -> dict:
@@ -552,6 +776,16 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if u.path == "/api/overview":
             body = json.dumps(overview(), allow_nan=False).encode()
+            self._send(body, "application/json")
+            return
+        if u.path == "/api/peakbox":
+            q = parse_qs(u.query)
+            try:
+                gid = int(q.get("gid", [""])[0])
+            except ValueError:
+                self.send_error(400, "gid must be an integer")
+                return
+            body = json.dumps(gauge_peakbox(gid), allow_nan=False).encode()
             self._send(body, "application/json")
             return
         if u.path == "/api/boxes":
