@@ -133,6 +133,14 @@ canvas#map{display:block; width:100%; height:100%; cursor:crosshair}
   padding:16px 18px; margin-bottom:16px; box-shadow:var(--shadow);
 }
 .card h3{margin:0 0 3px; font-size:14px}
+.sect{margin:26px 2px 14px}
+.sect:first-child{margin-top:4px}
+.sect h2{
+  margin:0 0 5px; font-size:15px; letter-spacing:.2px;
+  padding-bottom:6px; border-bottom:2px solid var(--rule-2);
+}
+.sect .lead{font-size:12.5px; color:var(--ink-3); line-height:1.6; margin:0}
+.sect .lead b{color:var(--ink-2)}
 .card .cap{font-size:12px; color:var(--ink-3); margin:0 0 12px; line-height:1.5}
 table{border-collapse:collapse; width:100%; font-size:13px}
 th,td{text-align:right; padding:4px 8px; border-bottom:1px solid var(--rule)}
@@ -1022,10 +1030,21 @@ function spark(arr, title, xlab, ylab, how, rungs, xticks, domain){
 }
 
 /* =============================================== the overview (summary tab)
- * The whole comprehensive run on one page. Six panels, in the order the
- * questions get asked: how good overall, how good by lead, is the error in
- * the spread or the centre, does it get the band right, is it calibrated,
- * which way does it miss.
+ * The whole comprehensive run on one page, in TWO SECTIONS, divided by what
+ * a metric can see rather than by what it is about.
+ *
+ * Everything in the first section is computed at a fixed verification time:
+ * the 51 member values on target day d against the gauge on target day d. The
+ * comparison is vertical, and none of those scores has any representation of
+ * displacement, so members that agree about a peak's size and disagree about
+ * its day are scored exactly as if they disagreed about the size. That is the
+ * double-penalty problem on the time axis, and it is a property the whole
+ * section shares, not a quirk of one chart.
+ *
+ * The second section holds the only instrument here that reads along the time
+ * axis. It is visibly thinner than the first, and that is left alone: seven
+ * panels measuring magnitude against one measuring time is the honest shape of
+ * this pipeline, and the gap is an argument rather than an oversight.
  *
  * Chart rules this page keeps, because the alternative is a decorative chart:
  *   - every axis is named and every chart carries a legend and a caption
@@ -1037,6 +1056,37 @@ function spark(arr, title, xlab, ylab, how, rungs, xticks, domain){
  */
 const OCAT = CAT;   // the map's categorical slots, reused -- one source of truth
 let OVW = null, ovwLevel = "2", ovwLead = "all", ovwZoom = false;
+
+/* ---- the two section headers ------------------------------------------ */
+function sectFixedTime(){
+  return `<div class="sect">
+    <h2>1 · Scored at a fixed time: how big was it?</h2>
+    <p class="lead">Every score below compares the forecast to the gauge
+      <b>on the same day</b>. That makes them sharp about magnitude and
+      <b>structurally blind to displacement</b>: a forecast that got the size
+      right and the day wrong is scored identically to one that got the day
+      right and the size wrong. Read them as answers to "how big", never to
+      "how good" in general. Section 2 is where timing is measured.</p>
+  </div>`;
+}
+
+function sectOnTheEvent(){
+  const a = (OVW.peakbox || {}).all || {};
+  return `<div class="sect">
+    <h2>2 · Scored on the event: when did it arrive?</h2>
+    <p class="lead">One panel, against seven above — and that is the finding,
+      not an omission. The peak box is the only stage in this pipeline that
+      keeps each member's own peak as a point in time and tests <i>when</i>
+      separately from <i>how big</i>.${a.day_in && a.height_in
+        ? ` The two axes disagree sharply: timing is caught
+        ${(100*a.day_in).toFixed(1)}% of the time, height only
+        ${(100*a.height_in).toFixed(1)}%.` : ""}
+      Filling this section out properly means a displacement-aware metric —
+      <b>Series Distance</b> (Ehret &amp; Zehe, 2011), which splits a hydrograph
+      comparison into occurrence, amplitude and timing, or an optimal-transport
+      distance, which does not double-penalise displacement at all.</p>
+  </div>`;
+}
 
 /* ---- primitives ------------------------------------------------------- */
 function niceTicks(lo, hi, n){
@@ -1511,45 +1561,125 @@ function cardRpss(){
   </div>`;
 }
 
-/* ---- panel 2d: the peak box -------------------------------------------
+/* ---- the peak box, split across the page's two halves ------------------
  * Zappa, Fundel & Jaun (2013); definitions as in Giordani, Zappa & Rotach,
  * Atmosphere 11(1):2 (2020) section 2.5.1.
  *
- * This is the ONLY panel on the page that scores timing and amplitude
- * separately. Every other score here is computed at a fixed verification
- * time, so members that agree about the size of a peak and disagree about its
- * day are scored as if they disagreed about the size. Here each member keeps
- * its OWN peak -- a (time, height) point, never collapsed -- and the two axes
- * are tested one at a time.
+ * One table, two cards, because the page is organised by what a metric can
+ * SEE rather than by what it is about. Every other score here is computed at
+ * a fixed verification time and is structurally blind to displacement; the
+ * peak box is the only instrument that separates the axes, so its height half
+ * belongs with the fixed-time scores and its timing half is the whole of the
+ * page's second section.
  *
- * The containment test places the observed peak at the START of its day
- * (obs_t*24). Letting the whole observed DAY count instead moves day
- * containment from 84.8% to 93.9%; both are reported, because which one is
- * right depends on whether the gauge reading is an instant or a daily value.
+ * Shared preamble for both cards.
  */
-function cardPeakBox(){
+function pbCommon(){
   const P = OVW.peakbox;
-  if (!P || !P.all || !P.all.runs)
-    return `<div class="card"><h3>The peak box</h3>
-      <p class="cap">No peak-box table in this run.</p></div>`;
-  const a = P.all;
-  const L = (P.byLead || []).filter(r => r.runs >= 200);
-  const T = P.byLeadToPeak || [];
-  const pc = v => v == null ? "—" : (v * 100).toFixed(1) + "%";
-  const x2 = v => v == null ? "—" : v.toFixed(2);
+  if (!P || !P.all || !P.all.runs) return null;
+  return {
+    P, a: P.all,
+    L: (P.byLead || []).filter(r => r.runs >= 200),
+    T: P.byLeadToPeak || [],
+    pc: v => v == null ? "—" : (v * 100).toFixed(1) + "%",
+    x2: v => v == null ? "—" : v.toFixed(2),
+    src: `Zappa, Fundel &amp; Jaun (2013). Each of the 51 members keeps
+      <i>its own</i> peak — a time and a height — and is never collapsed into a
+      line first.`,
+  };
+}
 
-  const byLead = L.length ? chartLine({
-    title: "Peak-box containment by lead day", x: L.map(r => r.lead),
-    xlab: "lead day", ylab: "share of runs contained", dec: 2,
+/* ---- panel 2d: the peak box, amplitude half --------------------------- */
+function cardPeakHeight(){
+  const C = pbCommon();
+  if (!C) return `<div class="card"><h3>Peak height</h3>
+    <p class="cap">No peak-box table in this run.</p></div>`;
+  const {a, L, pc, x2} = C;
+
+  const chart = L.length ? chartLine({
+    title: "Peak height containment by lead day", x: L.map(r => r.lead),
+    xlab: "lead day", ylab: "share of runs", dec: 2,
     series: [
-      {n: "timing caught",    v: L.map(r => r.day_in)},
-      {n: "height caught",    v: L.map(r => r.height_in)},
-      {n: "both",             v: L.map(r => r.hit)},
+      {n: "height caught",        v: L.map(r => r.height_in)},
+      {n: "observed above all 51", v: L.map(r => r.above_all)},
     ]}) : '<div class="empty">No per-lead peak boxes.</div>';
 
-  const clipped = T.filter(r => r.room_before < 2 || r.room_after < 2)
-                   .map(r => r.d);
+  return `<div class="card">
+    <h3>Was the flood the right size?</h3>
+    <p class="cap">${C.src} This card takes the <b>height</b> axis only; the
+      timing axis is in the next section. ${(a.runs||0).toLocaleString()} runs
+      over ${(C.P.gauges||0).toLocaleString()} gauges.</p>
+    <div class="warnbox"><b>${pc(a.above_all)} of observed peaks are above
+      <i>every one</i> of the 51 members.</b> That is a magnitude no member
+      reached at any point in the window, so no amount of timing tolerance
+      explains it — it is the cleanest amplitude result on this page, because
+      time has been factored out of it entirely.</div>
+    <table><thead><tr><th>Peak height</th><th class="num">Value</th></tr></thead>
+      <tbody>
+      <tr><td>Height caught<div class="rowcap">observed peak height inside the members'
+        full range</div></td><td class="num">${pc(a.height_in)}</td></tr>
+      <tr><td>Observed peak above every member</td><td class="num">${pc(a.above_all)}</td></tr>
+      <tr><td>Observed peak below every member</td><td class="num">${pc(a.below_all)}</td></tr>
+      <tr><td>Median member's peak ÷ observed<div class="rowcap">1.00 would be
+        unbiased</div></td><td class="num">${x2(a.p50_ratio)}</td></tr>
+      <tr><td>75th-percentile member ÷ observed</td><td class="num">${x2(a.p75_ratio)}</td></tr>
+      <tr><td>Highest member's peak ÷ observed<div class="rowcap">the best case the
+        ensemble offered</div></td><td class="num">${x2(a.p100_ratio)}</td></tr>
+      <tr><td>Pointwise line's peak ÷ observed<div class="rowcap">what the collapsed
+        median line would have shown</div></td><td class="num">${x2(a.line_ratio)}</td></tr>
+      </tbody></table>
+    <p class="cap" style="margin-top:10px">The median member's peak is
+      ${a.p50_ratio ? `${x2(a.p50_ratio)}× the observed one — about
+      ${(1/a.p50_ratio).toFixed(1)}× too small` : "far below the observed one"}, and
+      collapsing the members into one line costs a further
+      ${a.p50_ratio && a.line_ratio
+        ? `${(100*(1 - a.line_ratio/a.p50_ratio)).toFixed(0)}%` : "large share"}
+      of what height was left. That second number is the price of the pointwise
+      construction, not of the model.</p>
+    <div class="ovwgrid">
+      <div><h4>Does height containment improve with lead?</h4>${chart}
+        <div class="sparkcap">Height containment peaks around lead 5 and then falls,
+          while the share of peaks above every member climbs. Compare the timing
+          axis in the next section, which reaches near 100%.</div></div>
+      <div><h4>How to read it</h4>
+        <p class="cap">A member is "caught" when the observed peak height falls
+        somewhere between the lowest and highest member peak. That is a generous
+        test — it asks only that <i>some</i> member reached the right magnitude at
+        some point in the window, not that the ensemble was centred on it.</p>
+        <p class="cap">Failing a test that generous ${pc(a.above_all)} of the time
+        is the amplitude problem stated at its strongest. The ratios below the
+        table say the same thing from the other side: at the typical run the
+        whole ensemble is several times too small.</p></div>
+    </div>
+    <details><summary>The numbers, by return period</summary>
+      <table><thead><tr><th>Return period</th><th>Runs</th><th>Height caught</th>
+        <th>Above all members</th></tr></thead><tbody>
+        ${(C.P.byRp||[]).map(r => `<tr><td>RP${r.rp}</td>
+          <td class="num">${(r.runs||0).toLocaleString()}</td>
+          <td class="num">${pc(r.height_in)}</td>
+          <td class="num">${pc(r.above_all)}</td></tr>`).join("")}
+      </tbody></table></details>
+  </div>`;
+}
+
+/* ---- panel 8: the peak box, timing half -------------------------------- */
+function cardPeakTiming(){
+  const C = pbCommon();
+  if (!C) return `<div class="card"><h3>Peak timing</h3>
+    <p class="cap">No peak-box table in this run.</p></div>`;
+  const {a, L, T, pc, x2} = C;
+  const clipped = T.filter(r => r.room_before < 2 || r.room_after < 2).map(r => r.d);
   const full = T.filter(r => r.room_before >= 2 && r.room_after >= 2).map(r => r.d);
+
+  const byLead = L.length ? chartLine({
+    title: "Peak timing containment by lead day", x: L.map(r => r.lead),
+    xlab: "lead day", ylab: "share of runs", dec: 2,
+    series: [
+      {n: "timing caught",     v: L.map(r => r.day_in)},
+      {n: "whole-day reading", v: L.map(r => r.day_loose)},
+      {n: "both axes",         v: L.map(r => r.hit)},
+    ]}) : '<div class="empty">No per-lead peak boxes.</div>';
+
   const byNear = T.length ? chartLine({
     title: "Member disagreement about timing, by how far ahead the forecast started",
     x: T.map(r => r.d), xlab: "days from forecast start to the observed peak",
@@ -1560,121 +1690,81 @@ function cardPeakBox(){
     ]}) : '<div class="empty">No peak boxes on a fixed window.</div>';
 
   return `<div class="card">
-    <h3>The peak box: when, and how big, on separate axes</h3>
-    <p class="cap">Zappa, Fundel &amp; Jaun (2013). Each of the 51 members keeps
-      <i>its own</i> peak — a time and a height — and is never collapsed into a
-      line first. The box brackets those points, and the observed peak is tested
-      against the two axes one at a time. <b>This is the only panel here that can
-      tell a forecast that was late from one that was small</b>; everything else
-      on this page is scored at a fixed verification time, where those two look
-      identical. ${(a.runs||0).toLocaleString()} forecast runs over
-      ${(P.gauges||0).toLocaleString()} gauges.</p>
-    <div class="warnbox"><b>The two axes disagree sharply, and that is the
-      result.</b> The box catches <b>when</b> the flood arrived
-      ${pc(a.day_in)} of the time (${pc(a.day_loose)} if the observed reading is
-      read as a whole day rather than an instant), but catches <b>how big</b> it
-      was only ${pc(a.height_in)} of the time. ${pc(a.above_all)} of observed
-      peaks are above <i>every one</i> of the 51 members — a magnitude no member
-      reached at any time in the window, which no amount of timing tolerance can
-      explain. The model knows roughly when; it is systematically wrong about
-      how much.</div>
-    <table><thead><tr><th>Peak box</th><th class="num">Share of runs</th></tr></thead>
-      <tbody>
-      <tr><td>Timing caught<div class="rowcap">observed peak time inside the members' full
-        range</div></td><td class="num">${pc(a.day_in)}</td></tr>
-      <tr><td>Timing caught, whole-day reading<div class="rowcap">the generous version of
-        the same test</div></td><td class="num">${pc(a.day_loose)}</td></tr>
-      <tr><td>Height caught<div class="rowcap">observed peak height inside the members'
-        full range</div></td><td class="num">${pc(a.height_in)}</td></tr>
-      <tr><td>Both caught<div class="rowcap">the peak box "hit"</div></td>
-        <td class="num">${pc(a.hit)}</td></tr>
-      <tr><td>Both caught, inner box<div class="rowcap">inside the 25–75% box, not the
-        full range</div></td><td class="num">${pc(a.iqr_hit)}</td></tr>
-      <tr><td>Observed peak above every member<div class="rowcap">an amplitude failure
-        timing cannot explain</div></td><td class="num">${pc(a.above_all)}</td></tr>
-      <tr><td>Observed peak below every member</td><td class="num">${pc(a.below_all)}</td></tr>
-      <tr><td>Median member's peak ÷ observed peak<div class="rowcap">1.00 would be
-        unbiased</div></td><td class="num">${x2(a.p50_ratio)}</td></tr>
-      <tr><td>Highest member's peak ÷ observed peak<div class="rowcap">the best case the
-        ensemble offered</div></td><td class="num">${x2(a.p100_ratio)}</td></tr>
-      <tr><td>Pointwise line's peak ÷ observed peak<div class="rowcap">what the collapsed
-        median line would have shown</div></td><td class="num">${x2(a.line_ratio)}</td></tr>
-      <tr><td>Median timing error<div class="rowcap">median member peak vs observed, in
-        days</div></td><td class="num">${x2(a.dtime)} d</td></tr>
-      <tr><td>Timing error within one day</td><td class="num">${pc(a.within1d)}</td></tr>
-      <tr><td><b>MAPTE</b><div class="rowcap">mean absolute peak time error, median member
-        vs observed</div></td><td class="num">${x2(a.mapte)} d</td></tr>
-      <tr><td>MAPTE, uniform-in-window reference<div class="rowcap">what "a flood is coming
-        in this window, no idea when" scores</div></td>
-        <td class="num">${x2(a.mapte_ref)} d</td></tr>
-      <tr><td><b>Timing skill</b><div class="rowcap">1 − MAPTE ÷ reference; 0 is no better
-        than guessing inside the window</div></td>
-        <td class="num">${a.mapte_skill == null ? "—" : a.mapte_skill.toFixed(3)}</td></tr>
-      <tr><td>MAPTE, pointwise line<div class="rowcap">the collapsed line's own peak time,
-        for comparison</div></td><td class="num">${x2(a.mapte_line)} d</td></tr>
-      </tbody></table>
+    <h3>When did the flood arrive?</h3>
+    <p class="cap">${C.src} This card takes the <b>timing</b> axis.
+      ${(a.runs||0).toLocaleString()} runs over
+      ${(C.P.gauges||0).toLocaleString()} gauges. Containment places the observed
+      peak at the <i>start</i> of its day; letting the whole observed day count
+      is the looser reading, and both are given because which is right depends on
+      whether the gauge value is an instant or a daily figure.</p>
     <div class="warnbox"><b>A MAPTE on its own is a window width, not a result.</b>
-      These peaks are scored inside a flood window a few days wide, so an error
-      of ${x2(a.mapte)} days has to be read against the
+      These peaks are scored inside a flood window a few days wide, so a mean
+      absolute error of ${x2(a.mapte)} days has to be read against the
       ${x2(a.mapte_ref)} days that drawing a peak time at random from the same
       window would score. The ratio is the only transferable number here, and it
       says the ensemble's timing is
-      ${a.mapte_skill != null ? `${(100*a.mapte_skill).toFixed(0)}%` : "somewhat"}
-      better than knowing nothing about when.${a.mapte_line && a.mapte
-        ? ` Note the collapsed line scores ${x2(a.mapte_line)} days against the
-        median member's ${x2(a.mapte)} — flattening the ensemble into one line
-        costs timing accuracy as well as peak height.` : ""} MAPTE is the metric
-      Ehret &amp; Zehe (2011) benchmark the Series Distance against, for exactly
-      this reason.</div>
-    <p class="cap">The median member's peak is
-      ${a.p50_ratio != null ? `${x2(a.p50_ratio)}× the observed one — about
-      ${(1/a.p50_ratio).toFixed(1)}× too small` : "far below the observed one"}, and
-      collapsing the members into one line costs a further
-      ${a.p50_ratio && a.line_ratio
-        ? `${(100*(1 - a.line_ratio/a.p50_ratio)).toFixed(0)}%` : "large share"}
-      of what little height was left. That second number is the price of the
-      pointwise construction, not of the model.</p>
+      ${a.mapte_skill != null ? `<b>${(100*a.mapte_skill).toFixed(0)}% better</b>`
+        : "somewhat better"} than knowing nothing about when.${a.mapte_line && a.mapte
+        ? ` The collapsed line scores ${x2(a.mapte_line)} days against the median
+        member's ${x2(a.mapte)} — flattening the ensemble costs timing accuracy as
+        well as peak height.` : ""} MAPTE is the metric Ehret &amp; Zehe (2011)
+      benchmark the Series Distance against, for exactly this reason.</div>
+    <table><thead><tr><th>Peak timing</th><th class="num">Value</th></tr></thead>
+      <tbody>
+      <tr><td>Timing caught<div class="rowcap">observed peak time inside the members'
+        full range</div></td><td class="num">${pc(a.day_in)}</td></tr>
+      <tr><td>Timing caught, whole-day reading<div class="rowcap">the generous version
+        of the same test</div></td><td class="num">${pc(a.day_loose)}</td></tr>
+      <tr><td>Median timing error<div class="rowcap">median member's peak vs observed,
+        in days</div></td><td class="num">${x2(a.dtime)} d</td></tr>
+      <tr><td>Timing error within one day</td><td class="num">${pc(a.within1d)}</td></tr>
+      <tr><td><b>MAPTE</b><div class="rowcap">mean absolute peak time error</div></td>
+        <td class="num">${x2(a.mapte)} d</td></tr>
+      <tr><td>MAPTE, uniform-in-window reference<div class="rowcap">what "a flood is
+        coming in this window, no idea when" scores</div></td>
+        <td class="num">${x2(a.mapte_ref)} d</td></tr>
+      <tr><td><b>Timing skill</b><div class="rowcap">1 − MAPTE ÷ reference; 0 is no
+        better than guessing inside the window</div></td>
+        <td class="num">${a.mapte_skill == null ? "—" : a.mapte_skill.toFixed(3)}</td></tr>
+      <tr><td>MAPTE, pointwise line<div class="rowcap">the collapsed line's own peak
+        time</div></td><td class="num">${x2(a.mapte_line)} d</td></tr>
+      <tr><td>Both axes caught<div class="rowcap">the peak box "hit" — timing and height
+        together</div></td><td class="num">${pc(a.hit)}</td></tr>
+      <tr><td>Both axes, inner box<div class="rowcap">inside the 25–75% box, not the
+        full range</div></td><td class="num">${pc(a.iqr_hit)}</td></tr>
+      </tbody></table>
     <div class="ovwgrid">
-      <div><h4>Does either axis improve with lead?</h4>${byLead}
-        <div class="sparkcap">Share of runs whose observed peak fell inside the box.
-          The timing line sits far above the height line at every lead, and the gap
-          does not close — the ensemble is not trading one for the other.</div></div>
+      <div><h4>Does timing containment improve with lead?</h4>${byLead}
+        <div class="sparkcap">Timing containment climbs to near 100% and stays there,
+          while the joint line tracks the height axis from the previous section —
+          the box almost always catches <i>when</i>, and the joint hit rate is
+          limited by <i>how big</i> rather than by timing.</div></div>
       <div><h4>Do the members agree more as the flood nears?</h4>${byNear}
-        <div class="sparkcap">The window is held at 5 days wide, so the members
-          have the same room to spread${full.length ? ` at every point from day
-          ${full[0]} to day ${full[full.length-1]}` : ""} — two days each side of
-          the peak. Timing spread grows about a quarter of a day for every extra
-          day of lead.${clipped.length ? ` <b>Days
-          ${clipped.join(", ")} are not comparable</b>: the window is clipped by
-          the forecast horizon there, early on because it cannot reach back
-          before the forecast started and late on because it cannot reach past
-          day 14. Those points are <b>truncated, not small</b>, and the turn-down
-          at the right-hand end is the clipping, not the members agreeing
-          again.` : ""}</div></div>
+        <div class="sparkcap">The window is held at 5 days wide, so the members have
+          the same room to spread${full.length ? ` at every point from day ${full[0]}
+          to day ${full[full.length-1]}` : ""} — two days each side of the peak.
+          Timing spread grows about a quarter of a day for every extra day of
+          lead.${clipped.length ? ` <b>Days ${clipped.join(", ")} are not
+          comparable</b>: the window is clipped by the forecast horizon there, so
+          those points are <b>truncated, not small</b>, and the turn-down at the
+          right-hand end is the clipping, not the members agreeing again.` : ""}</div>
+        <div class="sparkcap">Worth holding alongside the table: that spread grows
+          four-fold across the axis while MAPTE stays flat near 0.95 days once the
+          window is held fixed. The ensemble gets steadily less certain about when,
+          without its centre getting any worse at it.</div></div>
     </div>
     <details><summary>The numbers</summary>
       <table><thead><tr><th>Lead</th><th>Runs</th><th>Timing caught</th>
-        <th>Height caught</th><th>Both</th><th>Above all members</th>
-        <th>Median member ÷ observed</th></tr></thead><tbody>
+        <th>Whole-day</th><th>MAPTE</th><th>Timing skill</th>
+        <th>Both axes</th></tr></thead><tbody>
         ${L.map(r => `<tr><td>day ${r.lead}</td>
           <td class="num">${(r.runs||0).toLocaleString()}</td>
           <td class="num">${pc(r.day_in)}</td>
-          <td class="num">${pc(r.height_in)}</td>
-          <td class="num">${pc(r.hit)}</td>
-          <td class="num">${pc(r.above_all)}</td>
-          <td class="num">${x2(r.p50_ratio)}</td></tr>`).join("")}
-      </tbody></table>
-      ${(P.byRp||[]).length ? `<table><thead><tr><th>Return period</th><th>Runs</th>
-        <th>Timing caught</th><th>Height caught</th><th>Both</th>
-        <th>Above all members</th></tr></thead><tbody>
-        ${P.byRp.map(r => `<tr><td>RP${r.rp}</td>
-          <td class="num">${(r.runs||0).toLocaleString()}</td>
-          <td class="num">${pc(r.day_in)}</td>
-          <td class="num">${pc(r.height_in)}</td>
-          <td class="num">${pc(r.hit)}</td>
-          <td class="num">${pc(r.above_all)}</td></tr>`).join("")}
-        </tbody></table>` : ""}
-    </details>
+          <td class="num">${pc(r.day_loose)}</td>
+          <td class="num">${x2(r.mapte)} d</td>
+          <td class="num">${r.mapte_skill == null ? "—" : r.mapte_skill.toFixed(3)}</td>
+          <td class="num">${pc(r.hit)}</td></tr>`).join("")}
+      </tbody></table></details>
   </div>`;
 }
 
@@ -1894,8 +1984,12 @@ async function renderOverview(){
       <p class="cap">${(OVW && OVW.why) || "not available"}</p></div>`;
     return;
   }
-  el.innerHTML = cardScorecard() + cardByLead() + cardSpread() + cardRpss()
-               + cardPeakBox() + cardReliability() + cardRank();
+  el.innerHTML =
+      sectFixedTime() +
+        cardScorecard() + cardByLead() + cardSpread() + cardRpss()
+        + cardPeakHeight() + cardReliability() + cardRank() +
+      sectOnTheEvent() +
+        cardPeakTiming();
   const sl = $("ovwLevel"), sd = $("ovwLead");
   if (sl) sl.onchange = e => { ovwLevel = e.target.value; renderOverview(); };
   if (sd) sd.onchange = e => { ovwLead = e.target.value; renderOverview(); };
