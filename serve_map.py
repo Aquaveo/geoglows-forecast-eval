@@ -38,12 +38,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import duckdb
 import pandas as pd
+import pyarrow.parquet as pq
 
 import config as C
 
 HERE = Path(__file__).resolve().parent
 PAGE = HERE / "webapp" / "gauge_map.html"
 BASEMAP_CACHE = C.OUT / "basemap_world.json"
+
+# Per-case ensemble quantiles for the box-and-whisker panel. Written by the
+# GRID scorer, which may live in a different run directory from the map the
+# server is serving -- the event run has the map, the grid run has the boxes --
+# so it is named separately rather than assumed to sit beside everything else.
+BOXES = Path(os.environ.get("GAUGE_EVAL_BOXES", str(C.OUT / "boxes_grid.parquet")))
 
 # Columns every gauge has. Sent for all n rows.
 GAUGE_COLS = [
@@ -214,6 +221,28 @@ def build_payload() -> bytes:
     return gz
 
 
+def gauge_boxes(gid: int) -> dict:
+    """One gauge's forecasts as shapes: five quantiles against the observation.
+
+    This is the panel in WMO-1364 Figure 6, and the same panel carries
+    reliability (Figure 8) and resolution (Figure 9) as annotations. The
+    accumulators cannot draw it -- they answer "how good on average", and this
+    needs each forecast kept whole.
+    """
+    if not BOXES.exists():
+        return {"lead": None, "cases": []}
+    con = duckdb.connect()
+    df = con.execute(
+        f"select obs, qmin, q20, q50, q80, qmax from read_parquet('{BOXES}') "
+        "where gid = ? order by obs", [gid]).df()
+    meta = pq.read_schema(BOXES).metadata or {}
+    lead = int(meta.get(b"lead", b"-1"))
+    return {
+        "lead": lead,
+        "cases": [[r4(v) for v in row] for row in df.itertuples(index=False)],
+    }
+
+
 def gauge_detail(gid: int) -> dict:
     """Everything about one gauge, including the strings the payload leaves out."""
     con = duckdb.connect()
@@ -271,6 +300,16 @@ class Handler(SimpleHTTPRequestHandler):
             if _payload is None:
                 _payload = build_payload()
             self._send(_payload, "application/json", gzipped=True)
+            return
+        if u.path == "/api/boxes":
+            q = parse_qs(u.query)
+            try:
+                gid = int(q.get("gid", [""])[0])
+            except ValueError:
+                self.send_error(400, "gid must be an integer")
+                return
+            body = json.dumps(gauge_boxes(gid), allow_nan=False).encode()
+            self._send(body, "application/json")
             return
         if u.path == "/api/gauge":
             q = parse_qs(u.query)

@@ -55,6 +55,7 @@ EPOCH = dt.date(1970, 1, 1)
 N_RANK = C.N_MEMBERS + 1          # 52 bins for 51 members
 REF_GRID = 200                    # uniform probability points for the reference
 SCORES_GRID = "scores_grid.parquet"
+BOXES_GRID = "boxes_grid.parquet"
 
 
 def crps_batch(members: np.ndarray, obs: np.ndarray):
@@ -135,6 +136,40 @@ def lookup(sorted_keys: np.ndarray, want: np.ndarray):
     return pos_c, ok
 
 
+class Boxes:
+    """Per-case ensemble quantiles, for the box-and-whisker panel.
+
+    The accumulators answer "how good on average". They cannot draw the plot
+    in WMO-1364 Figure 6, which needs each forecast kept as a shape -- smallest
+    member, 20th, 50th, 80th, largest -- against the observation that verified
+    it. Reliability and resolution are then annotations on that same panel
+    rather than separate charts.
+
+    Only ONE lead is kept, and at most `cap` cases per gauge, because keeping
+    every case at every lead would be 5.3 million rows x 15 leads. One lead is
+    the right unit anyway: a panel mixing lead 1 and lead 14 would show the
+    spread growing with lead and call it scatter.
+    """
+
+    def __init__(self, lead: int, cap: int):
+        self.lead, self.cap = lead, cap
+        self.gid: list[int] = []
+        self.obs: list[float] = []
+        self.q: list[list[float]] = []
+        self.seen: dict[int, int] = {}
+
+    def add(self, gids, y, qs):
+        for j in range(gids.size):
+            g = int(gids[j])
+            k = self.seen.get(g, 0)
+            if k >= self.cap:
+                continue
+            self.seen[g] = k + 1
+            self.gid.append(g)
+            self.obs.append(float(y[j]))
+            self.q.append([float(v) for v in qs[:, j]])
+
+
 class Accum:
     """Per (gauge, lead) running totals. Additive, so partial runs are valid."""
 
@@ -169,7 +204,7 @@ class Accum:
 
 
 def score_file(path: str, acc: Accum, obs_key, obs_q, clim_key, clim_Q, wts,
-               rng) -> tuple[int, int]:
+               rng, boxes=None) -> tuple[int, int]:
     lo_i, hi_i, w = wts
     date = dt.datetime.strptime(_Path(path).stem, "%Y%m%d").date()
     init_day = (date - EPOCH).days
@@ -217,6 +252,10 @@ def score_file(path: str, acc: Accum, obs_key, obs_q, clim_key, clim_Q, wts,
         var = M.var(axis=1, ddof=1)
         acc.add_batch(gids[sel], lead, crps, crps_fair, crps_ref, mae, spread,
                       (fc - y) ** 2, var, y, fc, rank, has_ref)
+        if boxes is not None and lead == boxes.lead:
+            # Five numbers an ensemble can be drawn with, against the truth.
+            qs = np.percentile(M, [0, 20, 50, 80, 100], axis=1)
+            boxes.add(gids[sel], y, qs)
         scored += sel.size
     return scored, skipped
 
@@ -225,6 +264,10 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--limit", type=int, default=0, help="score only N dates")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--box-lead", type=int, default=3,
+                    help="lead day whose per-case ensembles are kept for the panel")
+    ap.add_argument("--box-cap", type=int, default=60,
+                    help="max cases kept per gauge; 0 disables the capture")
     args = ap.parse_args()
 
     C.ensure_out()
@@ -248,10 +291,11 @@ def main() -> None:
     print(f"scoring {len(files):,} init dates", flush=True)
 
     acc = Accum()
+    boxes = Boxes(args.box_lead, args.box_cap) if args.box_cap else None
     rng = np.random.default_rng(args.seed)
     scored = skipped = 0
     for n, f in enumerate(files, 1):
-        s, k = score_file(f, acc, obs_key, obs_q, clim_key, clim_Q, wts, rng)
+        s, k = score_file(f, acc, obs_key, obs_q, clim_key, clim_Q, wts, rng, boxes)
         scored += s; skipped += k
         el = time.time() - t0
         print(f"  {n}/{len(files)}  {_Path(f).stem}  {scored:,} scored  "
@@ -276,6 +320,21 @@ def main() -> None:
           f"{len({k[0] for k in keys}):,} gauges")
     print(f"  {scored:,} forecast-observation pairs scored, {skipped:,} skipped")
     print(f"  {out.stat().st_size/1e6:,.1f} MB, {(time.time()-t0)/60:.1f} min")
+
+    if boxes is not None and boxes.gid:
+        bq = np.array(boxes.q, dtype="float32")
+        bt = pa.Table.from_pydict({
+            "gid": pa.array(boxes.gid, pa.int64()),
+            "obs": pa.array(boxes.obs, pa.float32()),
+            "qmin": pa.array(bq[:, 0]), "q20": pa.array(bq[:, 1]),
+            "q50": pa.array(bq[:, 2]), "q80": pa.array(bq[:, 3]),
+            "qmax": pa.array(bq[:, 4]),
+        }, metadata={b"lead": str(boxes.lead).encode(),
+                     b"cap": str(boxes.cap).encode()})
+        bp = C.OUT / BOXES_GRID
+        pq.write_table(bt, bp, compression="zstd")
+        print(f"wrote {bp}  ({bt.num_rows:,} cases at lead {boxes.lead} over "
+              f"{len(boxes.seen):,} gauges, {bp.stat().st_size/1e6:,.1f} MB)")
 
 
 if __name__ == "__main__":

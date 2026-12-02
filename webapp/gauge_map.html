@@ -87,6 +87,12 @@ canvas#map{display:block; width:100%; height:100%; cursor:crosshair}
 }
 .legend .lgtitle{font-size:12px; font-weight:650; margin-bottom:6px}
 .legend .lgnote{font-size:11px; color:var(--ink-3); margin-top:7px; line-height:1.45}
+.keyrow{display:flex;gap:13px;flex-wrap:wrap;font-size:11px;color:var(--ink-2);
+  margin:0 0 5px 0}
+.keyrow span{display:flex;align-items:center;gap:5px}
+.keyrow i{width:12px;height:3px;border-radius:2px;display:block}
+.keyrow i.sq{height:9px;width:10px;border-radius:2px}
+.keyrow i.dash{background:repeating-linear-gradient(90deg,#9aa3af 0 3px,transparent 3px 6px);height:2px}
 .legend .lgticks{display:flex; justify-content:space-between; font-size:11px;
   color:var(--ink-3); font-variant-numeric:tabular-nums; margin-top:3px}
 .swatches{display:flex; flex-direction:column; gap:4px}
@@ -791,6 +797,87 @@ async function showGauge(i){
       </div></section>`;
   }
   rail.innerHTML = html;
+
+  // The panel is a second request: most gauges have no cases, and it is a lot
+  // of numbers to carry in the opening payload for the few that do.
+  try {
+    const bx = await (await fetch(`/api/boxes?gid=${D.cols.gid[i]}`)).json();
+    if (bx && bx.cases && bx.cases.length) {
+      const el = document.createElement("section");
+      el.innerHTML = boxPanel(bx);
+      rail.appendChild(el);
+    }
+  } catch (e) { /* the panel is optional; the rail is still useful without it */ }
+}
+
+/* ---- the ensemble box-and-whisker panel ------------------------------- *
+ * WMO-1364 Figure 6: every forecast drawn as a shape against the observation
+ * that verified it, rather than collapsed to a point first. The same panel is
+ * Figure 8 (reliability) and Figure 9 (resolution) with different annotations,
+ * which is why it is worth drawing properly once.
+ *
+ * Log axes, because discharge at one gauge spans orders of magnitude across a
+ * record and a linear axis would stack every case against the origin.
+ */
+function boxPanel(d){
+  const cases = (d.cases || []).filter(c => c.every(v => v !== null && v > 0));
+  if (cases.length < 3)
+    return `<div class="empty">Too few scored cases at this gauge to draw the
+      ensemble panel.</div>`;
+  const W = 330, H = 300, pl = 46, pr = 12, pt = 10, pb = 40;
+  const all = cases.flat();
+  const lo = Math.min(...all), hi = Math.max(...all);
+  const L = v => Math.log10(Math.max(v, lo));
+  const X = v => pl + (L(v) - L(lo)) / (L(hi) - L(lo) || 1) * (W - pl - pr);
+  const Y = v => pt + (1 - (L(v) - L(lo)) / (L(hi) - L(lo) || 1)) * (H - pt - pb);
+  const tick = v => v >= 100 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v.toFixed(2);
+  const ticks = [lo, Math.sqrt(lo * hi), hi];
+
+  let marks = "";
+  for (const [obs, qmin, q20, q50, q80, qmax] of cases){
+    const y = Y(obs);
+    marks += `<line x1="${X(qmin).toFixed(1)}" x2="${X(qmax).toFixed(1)}"
+      y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#6da7ec" stroke-width="1"/>`;
+    marks += `<rect x="${X(q20).toFixed(1)}" y="${(y-3).toFixed(1)}"
+      width="${Math.max(X(q80)-X(q20),1).toFixed(1)}" height="6"
+      fill="#9ec5f4" stroke="#2a78d6" stroke-width="0.8" rx="1"/>`;
+    marks += `<line x1="${X(q50).toFixed(1)}" x2="${X(q50).toFixed(1)}"
+      y1="${(y-4).toFixed(1)}" y2="${(y+4).toFixed(1)}" stroke="#184f95" stroke-width="1.4"/>`;
+  }
+  const diag = `M${X(lo)} ${Y(lo)} L${X(hi)} ${Y(hi)}`;
+  // how often the observation fell inside the ensemble -- the panel's own summary
+  const inside = cases.filter(c => c[0] >= c[1] && c[0] <= c[5]).length / cases.length;
+  const high = cases.filter(c => c[0] > c[5]).length / cases.length;
+
+  return `<div style="margin-top:12px">
+    <h3>Forecast against observation${d.lead != null && d.lead >= 0 ? ` — lead day ${d.lead}` : ""}</h3>
+    <div class="keyrow">
+      <span><i style="background:#9ec5f4;border:1px solid #2a78d6" class="sq"></i>20–80% of members</span>
+      <span><i style="background:#184f95"></i>median</span>
+      <span><i style="background:#6da7ec"></i>full range</span>
+      <span><i class="dash"></i>1:1</span>
+    </div>
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Ensemble forecasts against observations">
+      <line x1="${pl}" y1="${H-pb}" x2="${W-pr}" y2="${H-pb}" stroke="#c3ccdc"/>
+      <line x1="${pl}" y1="${pt}" x2="${pl}" y2="${H-pb}" stroke="#c3ccdc"/>
+      ${ticks.map(v=>`<text x="${X(v).toFixed(1)}" y="${H-pb+13}" font-size="9.5"
+         fill="#7b88a1" text-anchor="middle">${tick(v)}</text>`).join("")}
+      ${ticks.map(v=>`<text x="${pl-5}" y="${(Y(v)+3).toFixed(1)}" font-size="9.5"
+         fill="#7b88a1" text-anchor="end">${tick(v)}</text>`).join("")}
+      <path d="${diag}" stroke="#9aa3af" stroke-dasharray="4 3" fill="none"/>
+      ${marks}
+      <text x="${(pl+W-pr)/2}" y="${H-4}" font-size="10" fill="#7b88a1"
+        text-anchor="middle">forecast discharge (m³/s, log)</text>
+      <text x="12" y="${(pt+H-pb)/2}" font-size="10" fill="#7b88a1" text-anchor="middle"
+        transform="rotate(-90 12 ${(pt+H-pb)/2})">observed discharge (m³/s, log)</text>
+    </svg>
+    <div class="sparkcap">Each horizontal mark is one forecast: the thin line spans
+      the smallest and largest of 51 members, the box the middle 60%, the dark tick
+      the median. It sits at the height of the observation that verified it, so a
+      well-placed forecast straddles the dashed 1:1 line.
+      Here the observation fell inside the ensemble in <b>${(inside*100).toFixed(0)}%</b>
+      of ${cases.length} cases and above every member in ${(high*100).toFixed(0)}%.</div>
+  </div>`;
 }
 
 /* A sparkline with both axes named and a line on how to read it -- a bare
