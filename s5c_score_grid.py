@@ -41,6 +41,7 @@ import argparse
 import datetime as dt
 import glob
 import time
+import os
 
 import numpy as np
 import pyarrow.parquet as pq
@@ -58,8 +59,25 @@ SCORES_GRID = "scores_grid.parquet"
 BOXES_GRID = "boxes_grid.parquet"
 RELIABILITY_GRID = "reliability_grid.parquet"
 PER_INIT_DIR = "per_init"      # one small parquet per init date
+MODEL_THRESHOLDS = os.environ.get(
+    "GAUGE_EVAL_MODEL_RP", "gauges_grid_model.parquet")   # stage 4c
 BRIER_LEVELS = (2, 5, 10)      # return periods Brier is scored at
 PROB_BINS = 11                 # 0-0.1, ... 0.9-1.0, plus exactly 1.0
+
+# TWO REFERENCE DISTRIBUTIONS, ONE FOR EACH SIDE OF THE SCORE
+#
+# The forecast side -- the share of members above the level -- is thresholded on
+# levels fitted to RFS's OWN retrospective for that reach. The observation side
+# -- did the river flood -- keeps the levels fitted to the gauge's own annual
+# maxima. Each series is measured against its own climatology.
+#
+# This matters more than it looks. Over the 14,237 gauges that carry both, the
+# model's RP2 is a median 0.75x the gauge's, with a p10-p90 of 0.28-2.69. Using
+# the gauge level on both sides -- what this stage did until 2026-12-03 --
+# charges the forecast for the model's reach-level bias before the weather is
+# considered. Using the model level on both sides would ask whether the real
+# river passed a threshold with no hydrological meaning. Neither is the
+# question we want, so the two sides are split.
 
 
 def crps_batch(members: np.ndarray, obs: np.ndarray):
@@ -323,7 +341,7 @@ class PerInit:
 
 def score_file(path: str, acc: Accum, obs_key, obs_q, clim_key, clim_Q, wts,
                rng, boxes=None, thr_key=None, thr_val=None, rel=None,
-               per=None) -> tuple[int, int]:
+               per=None, fth_key=None, fth_val=None) -> tuple[int, int]:
     lo_i, hi_i, w = wts
     date = dt.datetime.strptime(_Path(path).stem, "%Y%m%d").date()
     init_day = (date - EPOCH).days
@@ -363,20 +381,25 @@ def score_file(path: str, acc: Accum, obs_key, obs_q, clim_key, clim_Q, wts,
             crps_ref[has_ref], _, _, _ = crps_batch(ref.astype("float64"),
                                                     y[has_ref])
 
-        # Brier, at each gauge's own return levels.
+        # Brier. The members are compared to the MODEL's return levels, the
+        # observation to the GAUGE's -- see the note at the top of the file.
         #
-        # p is the share of members above the level -- the forecast's own
-        # probability, with no calibration applied. o is what happened. The
-        # score is (p - o)^2, and binning p against o is what makes the
-        # reliability and resolution terms readable rather than just a total.
+        # p is the share of members above the model's level -- the forecast's
+        # own probability, with no calibration applied. o is whether the gauge
+        # passed its own level. The score is (p - o)^2, and binning p against o
+        # is what makes the reliability and resolution terms readable rather
+        # than just a total.
         pt, okt = lookup(thr_key, gids[sel])
+        pf, okf = lookup(fth_key, gids[sel])
         for li in range(len(BRIER_LEVELS)):
-            lv = np.where(okt, thr_val[pt, li], np.nan)
-            good_t = okt & np.isfinite(lv) & (lv > 0)
+            lv = np.where(okt, thr_val[pt, li], np.nan)       # gauge, for obs
+            lf = np.where(okf, fth_val[pf, li], np.nan)       # model, for members
+            good_t = (okt & np.isfinite(lv) & (lv > 0)
+                      & okf & np.isfinite(lf) & (lf > 0))
             if not good_t.any():
                 continue
             jj = np.nonzero(good_t)[0]
-            p = (M[jj] > lv[jj, None]).mean(axis=1)
+            p = (M[jj] > lf[jj, None]).mean(axis=1)
             o = (y[jj] > lv[jj]).astype("float64")
             acc.add_brier(gids[sel][jj], lead, li, p, o)
             b = np.minimum((p * 10).astype(int), PROB_BINS - 1)
@@ -394,12 +417,20 @@ def score_file(path: str, acc: Accum, obs_key, obs_q, clim_key, clim_Q, wts,
         # whatever is left.
         if thr_key is not None:
             pt2, okt2 = lookup(thr_key, gids[sel])
+            pf2, okf2 = lookup(fth_key, gids[sel])
             lv = np.where(okt2[:, None], thr_val[pt2], np.nan)
-            useable = okt2 & np.isfinite(lv).all(axis=1) & (lv > 0).all(axis=1)
+            lf = np.where(okf2[:, None], fth_val[pf2], np.nan)
+            useable = (okt2 & np.isfinite(lv).all(axis=1) & (lv > 0).all(axis=1)
+                       & okf2 & np.isfinite(lf).all(axis=1)
+                       & (lf > 0).all(axis=1))
             jj = np.nonzero(useable)[0]
             if jj.size:
-                L = lv[jj]                                   # (k, 3)
-                Fm = (M[jj][:, :, None] <= L[:, None, :]).mean(axis=1)
+                L = lv[jj]                                   # (k, 3) gauge
+                Lf = lf[jj]                                  # (k, 3) model
+                # The forecast's categories are its own return-period bands;
+                # the observation's and climatology's are the gauge's. Both
+                # sides answer "which band of its own distribution is this in".
+                Fm = (M[jj][:, :, None] <= Lf[:, None, :]).mean(axis=1)
                 Oo = (y[jj][:, None] <= L).astype("float64")
                 rps = ((Fm - Oo) ** 2).sum(axis=1)
                 # the same question put to climatology, from its quantiles
@@ -471,12 +502,25 @@ def main() -> None:
     print(f"scoring {len(files):,} init dates", flush=True)
 
     thr_p = C.OUT / "gauges_grid.parquet"
-    thr_key = thr_val = None
+    fth_p = C.OUT / MODEL_THRESHOLDS
+    thr_key = thr_val = fth_key = fth_val = None
     if thr_p.exists():
         thr_key, thr_val = load_thresholds(thr_p)
-        print(f"  {thr_key.size:,} gauge return-level fits", flush=True)
+        print(f"  {thr_key.size:,} gauge return-level fits "
+              f"(observation side)", flush=True)
     else:
         print(f"note: {thr_p} absent -- no Brier, no reliability", flush=True)
+    if thr_key is not None:
+        if not fth_p.exists():
+            raise SystemExit(
+                f"missing {fth_p} -- run `s4c_model_rp.py` first.\n"
+                f"The forecast side is thresholded on the model's own return "
+                f"levels; scoring it on the gauge's would charge the forecast "
+                f"for the model's bias.")
+        fth_key, fth_val = load_thresholds(fth_p)
+        ok = np.isfinite(fth_val[:, 0]) & (fth_val[:, 0] > 0)
+        print(f"  {int(ok.sum()):,} model return-level fits "
+              f"(forecast side)", flush=True)
 
     rel = Reliability()
     acc = Accum()
@@ -486,7 +530,7 @@ def main() -> None:
     for n, f in enumerate(files, 1):
         per = PerInit() if args.per_init else None
         s, k = score_file(f, acc, obs_key, obs_q, clim_key, clim_Q, wts, rng,
-                          boxes, thr_key, thr_val, rel, per)
+                          boxes, thr_key, thr_val, rel, per, fth_key, fth_val)
         if per is not None:
             per.write(C.OUT / PER_INIT_DIR, _Path(f).stem)
         scored += s; skipped += k
