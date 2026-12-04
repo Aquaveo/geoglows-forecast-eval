@@ -90,6 +90,11 @@ canvas#map{display:block; width:100%; height:100%; cursor:crosshair}
 .keyrow{display:flex;gap:13px;flex-wrap:wrap;font-size:11px;color:var(--ink-2);
   margin:0 0 5px 0}
 .keyrow span{display:flex;align-items:center;gap:5px}
+.bxtab{font:inherit;font-size:10.5px;color:var(--ink-2);background:#fff;
+  border:1px solid #c3ccdc;border-radius:3px;padding:2px 7px;cursor:pointer;
+  margin-right:4px}
+.bxtab.on{background:#2a78d6;border-color:#2a78d6;color:#fff}
+.bxtab.off{opacity:.4;cursor:default}
 .keyrow i{width:12px;height:3px;border-radius:2px;display:block}
 .keyrow i.sq{height:9px;width:10px;border-radius:2px}
 .keyrow i.dash{background:repeating-linear-gradient(90deg,#9aa3af 0 3px,transparent 3px 6px);height:2px}
@@ -109,8 +114,22 @@ canvas#map{display:block; width:100%; height:100%; cursor:crosshair}
 }
 .rail{
   width:360px; flex:0 0 auto; background:var(--panel); overflow-y:auto;
-  border-left:1px solid var(--rule); padding:14px 16px;
+  padding:14px 16px;
 }
+/* The rail's width is the reader's call, not mine: a licence paragraph wants a
+   wide panel and a world map wants a narrow one, and no single number serves
+   both. The grip supplies the rule the rail used to draw itself. */
+.railgrip{
+  flex:0 0 auto; width:7px; cursor:col-resize; background:var(--panel);
+  border-left:1px solid var(--rule); position:relative; touch-action:none;
+}
+.railgrip::before{
+  content:""; position:absolute; top:50%; left:2px; width:3px; height:34px;
+  margin-top:-17px; border-radius:2px; background:var(--rule-2);
+}
+.railgrip:hover::before, .railgrip:focus-visible::before{ background:var(--ink-3) }
+.railgrip:focus-visible{ outline:2px solid var(--ink-3); outline-offset:-2px }
+body.resizing{ cursor:col-resize; user-select:none }
 .rail h2{font-size:14px; margin:0 0 2px}
 .rail .st{font-size:12px; color:var(--ink-3); margin-bottom:12px}
 .rail section{margin-bottom:16px}
@@ -243,6 +262,9 @@ summary{font-size:12px; color:var(--ink-2); cursor:pointer; padding:4px 0}
     <div class="legend" id="legend"></div>
     <div id="tip"></div>
   </div>
+  <div class="railgrip" id="railgrip" role="separator" aria-orientation="vertical"
+       aria-label="Resize the gauge panel" tabindex="0"
+       title="Drag to resize · double-click to reset"></div>
   <aside class="rail" id="rail">
     <p class="empty">Click a gauge to see what is known about it.</p>
   </aside>
@@ -396,15 +418,15 @@ const LAYERS = [
   note:"At the forecast's own peak, what fraction of the 51 members stood above this return period. A continuous version of the warning question."},
 
  {k:"pod", g:"Forecast", n:"POD (probability of detection)", kind:"seq", pal:SEQ_BLUE,
-  lo:0, hi:1, dec:2, scored:1,
+  lo:0, hi:1, dec:2, scored:1, axis:"level",
   note:"Floods the model flagged, as a share of floods that happened. Scored against the gauge's own observed fit."},
 
  {k:"far", g:"Forecast", n:"FAR (false alarm ratio)", kind:"seq", pal:SEQ_WARM,
-  lo:0, hi:1, dec:2, scored:1,
+  lo:0, hi:1, dec:2, scored:1, axis:"level",
   note:"Of the days the model flagged, the share where nothing happened. Dark is bad here — this is the one layer where a darker mark is a worse gauge."},
 
  {k:"csi", g:"Forecast", n:"CSI (critical success index)", kind:"seq", pal:SEQ_BLUE,
-  lo:0, hi:0.6, dec:2, scored:1,
+  lo:0, hi:0.6, dec:2, scored:1, axis:"level",
   note:"Hits ÷ (hits + misses + false alarms). CSI depends on how often the event happens, so values are comparable only between gauges at the same return period."},
 
  /* ---- the comprehensive run: every day, not just flood windows -------- *
@@ -846,6 +868,36 @@ async function showGauge(i){
       ensemble is narrower than its own errors \u2014 more confident than it has earned. The
       last two rows are the tails of the rank histogram: 1/52 \u2248 1.9% each is what a
       calibrated ensemble gives, and a gap between them is bias rather than spread.</div>`;
+
+    // ...and the shape those two rows are the ends of. The Summary tab's
+    // version pools every gauge, which can manufacture a U out of gauges that
+    // are each well dispersed but differently biased. This one cannot.
+    if (g.grid_rank_counts && g.grid_rank_counts.length){
+      const rc = g.grid_rank_counts, tot = rc.reduce((a, b) => a + b, 0), m = rc.length;
+      if (tot){
+        const share = rc.map(x => x / tot), uni = 1 / m;
+        html += `<div style="margin-top:14px"><h3>Rank histogram, this gauge</h3>`
+          + chartBar({
+              w: 400, h: 190, v: share, hi: Math.max(...share, uni * 2),
+              title: "Rank histogram for this gauge",
+              xlab: "rank of the observation among the 51 members",
+              ylab: "share of days", ref: uni,
+              fmtY: t => (t * 100).toFixed(0) + "%",
+              xticks: [{i: 0, t: "below all"}, {i: Math.floor(m / 2), t: "middle"},
+                       {i: m - 1, t: "above all"}],
+              lab: (i, x) => `rank ${i+1} of ${m}: ${(x*100).toFixed(2)}% (${rc[i].toLocaleString()} days)`,
+              color: i => (i === 0 || i === m - 1) ? "#eb6834" : "#9ec5f4",
+              key: `<span><i class="sq" style="background:#9ec5f4"></i>inside the ensemble</span>
+                    <span><i class="sq" style="background:#eb6834"></i>outside it</span>
+                    <span><i class="dash"></i>calibrated (${(uni*100).toFixed(1)}%)</span>`,
+            })
+          + `<div class="sparkcap">${tot.toLocaleString()} forecast–observation pairs,
+             pooled over every lead. Flat is calibrated. A U means the ensemble is too
+             narrow for its own errors; a lean to the left means this gauge ran high, to
+             the right means it ran low.</div></div>`;
+      }
+    }
+
     html += spark(g.grid_crpss_by_lead, "CRPSS by lead day, every day", "lead day", "CRPSS",
       "Above the zero line the forecast beats this gauge's seasonal climatology on " +
       "ordinary days. Every lead is scored from every init date, so there are no " +
@@ -908,6 +960,8 @@ async function showGauge(i){
     const bx = await (await fetch(`/api/boxes?gid=${D.cols.gid[i]}`)).json();
     if (bx && bx.cases && bx.cases.length) {
       const el = document.createElement("section");
+      el.id = "boxpanel";
+      BX_DATA = bx;
       el.innerHTML = boxPanel(bx);
       rail.appendChild(el);
     }
@@ -923,19 +977,35 @@ async function showGauge(i){
  * Log axes, because discharge at one gauge spans orders of magnitude across a
  * record and a linear axis would stack every case against the origin.
  */
-function boxPanel(d){
-  const cases = (d.cases || []).filter(c => c.every(v => v !== null && v > 0));
+function boxPanel(d, mode){
+  mode = mode || BX_MODE;
+  BX_MODE = mode;
+  const src = mode === "gauge" ? d.cases_pct_gauge
+            : mode === "model" ? d.cases_pct_model
+            : d.cases;
+  const pct = mode !== "flow";
+  const cases = (src || []).filter(c => c.every(v => v !== null &&
+                                                   (pct ? v >= 0 : v > 0)));
+  const modes = [["flow","m³/s"],["gauge","percentile"],["model","percentile, split"]];
+  const avail = m => m === "flow" || (m === "gauge" ? d.cases_pct_gauge
+                                                    : d.cases_pct_model);
+  const tabs = `<div class="keyrow" style="margin-bottom:4px">` + modes
+    .map(([m,n]) => avail(m)
+      ? `<button class="bxtab${m===mode?" on":""}" data-bx="${m}">${n}</button>`
+      : `<button class="bxtab off" disabled title="no curve for this gauge">${n}</button>`)
+    .join("") + `</div>`;
   if (cases.length < 3)
-    return `<div class="empty">Too few scored cases at this gauge to draw the
-      ensemble panel.</div>`;
+    return tabs + `<div class="empty">Too few scored cases at this gauge to draw
+      the ensemble panel${pct ? " on this scale" : ""}.</div>`;
   const W = 330, H = 300, pl = 46, pr = 12, pt = 10, pb = 40;
   const all = cases.flat();
-  const lo = Math.min(...all), hi = Math.max(...all);
-  const L = v => Math.log10(Math.max(v, lo));
+  const lo = pct ? 0 : Math.min(...all), hi = pct ? 100 : Math.max(...all);
+  const L = v => pct ? v : Math.log10(Math.max(v, lo));
   const X = v => pl + (L(v) - L(lo)) / (L(hi) - L(lo) || 1) * (W - pl - pr);
   const Y = v => pt + (1 - (L(v) - L(lo)) / (L(hi) - L(lo) || 1)) * (H - pt - pb);
-  const tick = v => v >= 100 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v.toFixed(2);
-  const ticks = [lo, Math.sqrt(lo * hi), hi];
+  const tick = v => pct ? v.toFixed(0)
+                        : v >= 100 ? v.toFixed(0) : v >= 1 ? v.toFixed(1) : v.toFixed(2);
+  const ticks = pct ? [0, 25, 50, 75, 100] : [lo, Math.sqrt(lo * hi), hi];
 
   let marks = "";
   for (const [obs, qmin, q20, q50, q80, qmax] of cases){
@@ -949,12 +1019,30 @@ function boxPanel(d){
       y1="${(y-4).toFixed(1)}" y2="${(y+4).toFixed(1)}" stroke="#184f95" stroke-width="1.4"/>`;
   }
   const diag = `M${X(lo)} ${Y(lo)} L${X(hi)} ${Y(hi)}`;
-  // how often the observation fell inside the ensemble -- the panel's own summary
   const inside = cases.filter(c => c[0] >= c[1] && c[0] <= c[5]).length / cases.length;
   const high = cases.filter(c => c[0] > c[5]).length / cases.length;
+  const med = a => { const b = a.slice().sort((x,y)=>x-y);
+                     return b[Math.floor(b.length/2)]; };
+  const xlab = mode === "flow" ? "forecast discharge (m³/s, log)"
+             : mode === "gauge" ? "forecast percentile of the gauge's own record"
+             : "forecast percentile of the model's own record";
+  const ylab = mode === "flow" ? "observed discharge (m³/s, log)"
+                               : "observed percentile of the gauge's own record";
+  const how = mode === "flow"
+    ? `Log axes, because discharge at one gauge spans orders of magnitude.`
+    : mode === "gauge"
+    ? `Both axes are positions in <b>this gauge's</b> own daily record, so 50
+       means "a normal day here" whatever the river's size. One transform on
+       both axes, so nothing crossed the 1:1 line — this is the m³/s picture,
+       legibly.`
+    : `The observation is placed in the <b>gauge's</b> record and the members in
+       the <b>model's</b>, the same split the Brier thresholds use. Points DO
+       move against the m³/s picture: the model's own bias is taken out first.`;
+  const mfc = med(cases.map(c => c[3])), mob = med(cases.map(c => c[0]));
 
   return `<div style="margin-top:12px">
     <h3>Forecast against observation${d.lead != null && d.lead >= 0 ? ` — lead day ${d.lead}` : ""}</h3>
+    ${tabs}
     <div class="keyrow">
       <span><i style="background:#9ec5f4;border:1px solid #2a78d6" class="sq"></i>20–80% of members</span>
       <span><i style="background:#184f95"></i>median</span>
@@ -971,18 +1059,36 @@ function boxPanel(d){
       <path d="${diag}" stroke="#9aa3af" stroke-dasharray="4 3" fill="none"/>
       ${marks}
       <text x="${(pl+W-pr)/2}" y="${H-4}" font-size="10" fill="#7b88a1"
-        text-anchor="middle">forecast discharge (m³/s, log)</text>
+        text-anchor="middle">${xlab}</text>
       <text x="12" y="${(pt+H-pb)/2}" font-size="10" fill="#7b88a1" text-anchor="middle"
-        transform="rotate(-90 12 ${(pt+H-pb)/2})">observed discharge (m³/s, log)</text>
+        transform="rotate(-90 12 ${(pt+H-pb)/2})">${ylab}</text>
     </svg>
     <div class="sparkcap">Each horizontal mark is one forecast: the thin line spans
       the smallest and largest of 51 members, the box the middle 60%, the dark tick
       the median. It sits at the height of the observation that verified it, so a
-      well-placed forecast straddles the dashed 1:1 line.
+      well-placed forecast straddles the dashed 1:1 line. ${how}
       Here the observation fell inside the ensemble in <b>${(inside*100).toFixed(0)}%</b>
-      of ${cases.length} cases and above every member in ${(high*100).toFixed(0)}%.</div>
+      of ${cases.length} cases and above every member in ${(high*100).toFixed(0)}%${
+      pct ? `; the median forecast sits at <b>${mfc.toFixed(0)}</b> against an
+      observed <b>${mob.toFixed(0)}</b>` : ""}.</div>
   </div>`;
 }
+
+/* Which scale the ensemble panel is drawn on, kept across redraws so switching
+   gauges does not silently throw the reader back to m3/s. */
+var BX_MODE = "gauge";
+var BX_DATA = null;
+function bxMode(m){
+  BX_MODE = m;
+  const host = document.getElementById("boxpanel");
+  if (host && BX_DATA) host.innerHTML = boxPanel(BX_DATA, m);
+}
+/* Delegated, not an inline onclick: everything here lives inside the page's
+   IIFE, so an attribute handler would look for bxMode on window and miss. */
+document.addEventListener("click", e => {
+  const b = e.target && e.target.closest && e.target.closest(".bxtab[data-bx]");
+  if (b && !b.disabled) bxMode(b.getAttribute("data-bx"));
+});
 
 /* A sparkline with both axes named and a line on how to read it -- a bare
    sparkline with no scale is decoration. */
@@ -1597,11 +1703,12 @@ function cardPeakHeight(){
   const {a, L, pc, x2} = C;
 
   const chart = L.length ? chartLine({
-    title: "Peak height containment by lead day", x: L.map(r => r.lead),
-    xlab: "lead day", ylab: "share of runs", dec: 2,
+    title: "Where the observed peak fell, by lead day", x: L.map(r => r.lead),
+    xlab: "days from the run to the start of the flood", ylab: "share of runs", dec: 2,
     series: [
-      {n: "height caught",        v: L.map(r => r.height_in)},
-      {n: "observed above all 51", v: L.map(r => r.above_all)},
+      {n: "ensemble covered it",   v: L.map(r => r.height_in)},
+      {n: "every member too low",  v: L.map(r => r.above_all)},
+      {n: "every member too high", v: L.map(r => r.below_all)},
     ]}) : '<div class="empty">No per-lead peak boxes.</div>';
 
   return `<div class="card">
@@ -1616,10 +1723,13 @@ function cardPeakHeight(){
       time has been factored out of it entirely.</div>
     <table><thead><tr><th>Peak height</th><th class="num">Value</th></tr></thead>
       <tbody>
-      <tr><td>Height caught<div class="rowcap">observed peak height inside the members'
-        full range</div></td><td class="num">${pc(a.height_in)}</td></tr>
-      <tr><td>Observed peak above every member</td><td class="num">${pc(a.above_all)}</td></tr>
-      <tr><td>Observed peak below every member</td><td class="num">${pc(a.below_all)}</td></tr>
+      <tr><td>Ensemble covered it<div class="rowcap">the observed peak height fell
+        inside the members' full range</div></td><td class="num">${pc(a.height_in)}</td></tr>
+      <tr><td>Every member too low<div class="rowcap">the observed peak stood above
+        all 51 member peaks</div></td><td class="num">${pc(a.above_all)}</td></tr>
+      <tr><td>Every member too high<div class="rowcap">the observed peak sat below
+        all 51 member peaks — these three are one partition and sum to 100%</div>
+        </td><td class="num">${pc(a.below_all)}</td></tr>
       <tr><td>Median member's peak ÷ observed<div class="rowcap">1.00 would be
         unbiased</div></td><td class="num">${x2(a.p50_ratio)}</td></tr>
       <tr><td>75th-percentile member ÷ observed</td><td class="num">${x2(a.p75_ratio)}</td></tr>
@@ -1637,14 +1747,19 @@ function cardPeakHeight(){
       of what height was left. That second number is the price of the pointwise
       construction, not of the model.</p>
     <div class="ovwgrid">
-      <div><h4>Does height containment improve with lead?</h4>${chart}
-        <div class="sparkcap">Height containment peaks around lead 5 and then falls,
-          while the share of peaks above every member climbs. Compare the timing
-          axis in the next section, which reaches near 100%.</div></div>
+      <div><h4>Does coverage improve with lead?</h4>${chart}
+        <div class="sparkcap">The three lines are one partition — every run is
+          covered, under, or over — so they sum to 100% at every lead. Coverage
+          peaks around lead 5 and then falls as "too low" climbs. "Too high" is the
+          one that only matters at the left: near the run's own init the ensemble has
+          barely spread, so it overshoots on 15% of runs, against 1% by day 14. Note
+          the x axis is days from the run to the START of the flood, which is why it
+          reaches −2. Compare the timing axis in the next section, which reaches
+          near 100%.</div></div>
       <div><h4>How to read it</h4>
-        <p class="cap">A member is "caught" when the observed peak height falls
-        somewhere between the lowest and highest member peak. That is a generous
-        test — it asks only that <i>some</i> member reached the right magnitude at
+        <p class="cap">The ensemble "covered it" when the observed peak height falls
+        somewhere between the lowest and the highest of the 51 member peaks. That is a
+        generous test — it asks only that <i>some</i> member reached the right magnitude at
         some point in the window, not that the ensemble was centred on it.</p>
         <p class="cap">Failing a test that generous ${pc(a.above_all)} of the time
         is the amplitude problem stated at its strongest. The ratios below the
@@ -1652,12 +1767,13 @@ function cardPeakHeight(){
         whole ensemble is several times too small.</p></div>
     </div>
     <details><summary>The numbers, by return period</summary>
-      <table><thead><tr><th>Return period</th><th>Runs</th><th>Height caught</th>
-        <th>Above all members</th></tr></thead><tbody>
+      <table><thead><tr><th>Return period</th><th>Runs</th><th>Covered</th>
+        <th>Every member too low</th><th>Every member too high</th></tr></thead><tbody>
         ${(C.P.byRp||[]).map(r => `<tr><td>RP${r.rp}</td>
           <td class="num">${(r.runs||0).toLocaleString()}</td>
           <td class="num">${pc(r.height_in)}</td>
-          <td class="num">${pc(r.above_all)}</td></tr>`).join("")}
+          <td class="num">${pc(r.above_all)}</td>
+          <td class="num">${pc(r.below_all)}</td></tr>`).join("")}
       </tbody></table></details>
   </div>`;
 }
@@ -2040,6 +2156,7 @@ function wireCrosshairs(root){
 /* ----------------------------------------------------------------- summary */
 const GROUPS = [
   {k:"country", n:"Country"},
+  {k:"strm_order", n:"Stream order"},
   {k:"measures", n:"What it measures"},
   {k:"shareable", n:"Rights"},
   {k:"river_status", n:"Assignment"},
@@ -2214,6 +2331,71 @@ $("reset").onclick = () => {
 $("zin").onclick = () => { view.s *= 1.5; draw(); };
 $("zout").onclick = () => { view.s /= 1.5; draw(); };
 $("zfit").onclick = fit;
+
+/* ---- a draggable rail ---------------------------------------------------
+   The canvas is sized from its parent, so every width change has to call
+   resize() or the map keeps drawing at the old size and the points stop
+   landing where the cursor is. Dragging fires far faster than the map can
+   redraw 94,409 points, so moves are collapsed to one redraw per frame. */
+const RAIL_KEY = "gaugeMapRailWidth", RAIL_MIN = 260, RAIL_DEFAULT = 360;
+function railMax(){
+  const w = $("stage").getBoundingClientRect().width;
+  return w > 0 ? Math.max(RAIL_MIN, w - 320) : 10000;   // 0 while hidden: do not clamp
+}
+function setRailWidth(w, save){
+  if (!(w > 0)) return;
+  const v = Math.round(Math.min(Math.max(w, RAIL_MIN), railMax()));
+  const grip = $("railgrip");
+  $("rail").style.width = v + "px";
+  grip.setAttribute("aria-valuenow", String(v));
+  grip.setAttribute("aria-valuemin", String(RAIL_MIN));
+  grip.setAttribute("aria-valuemax", String(Math.round(railMax())));
+  if (save) { try { localStorage.setItem(RAIL_KEY, String(v)); } catch (e) {} }
+  return v;
+}
+(function wireRailGrip(){
+  const grip = $("railgrip");
+  let frame = 0, pending = 0;
+  try { const saved = +localStorage.getItem(RAIL_KEY); if (saved) setRailWidth(saved, false); }
+  catch (e) { /* private mode or blocked storage: the default width is fine */ }
+  grip.addEventListener("pointerdown", e => {
+    e.preventDefault(); grip.setPointerCapture(e.pointerId);
+    document.body.classList.add("resizing");
+  });
+  grip.addEventListener("pointermove", e => {
+    if (!grip.hasPointerCapture(e.pointerId)) return;
+    pending = $("stage").getBoundingClientRect().right - e.clientX;
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0; setRailWidth(pending, false); resize();
+    });
+  });
+  const stop = e => {
+    if (!grip.hasPointerCapture(e.pointerId)) return;
+    grip.releasePointerCapture(e.pointerId);
+    document.body.classList.remove("resizing");
+    if (frame) { cancelAnimationFrame(frame); frame = 0; }
+    setRailWidth(pending || $("rail").getBoundingClientRect().width, true);
+    resize();
+  };
+  grip.addEventListener("pointerup", stop);
+  grip.addEventListener("pointercancel", stop);
+  grip.ondblclick = () => { setRailWidth(RAIL_DEFAULT, true); resize(); };
+  grip.onkeydown = e => {                      // keyboard: left widens the rail
+    const step = e.shiftKey ? 48 : 12;
+    const now = $("rail").getBoundingClientRect().width;
+    if (e.key === "ArrowLeft")       setRailWidth(now + step, true);
+    else if (e.key === "ArrowRight") setRailWidth(now - step, true);
+    else if (e.key === "Home")       setRailWidth(RAIL_DEFAULT, true);
+    else return;
+    e.preventDefault(); resize();
+  };
+})();
+addEventListener("resize", () => {             // the canvas never followed the window
+  if ($("stage").classList.contains("off")) return;
+  if ($("rail").getBoundingClientRect().width > railMax()) setRailWidth(railMax(), true);
+  resize();
+});
 $("tabMap").onclick = () => {
   $("tabMap").setAttribute("aria-pressed","true");
   $("tabSum").setAttribute("aria-pressed","false");

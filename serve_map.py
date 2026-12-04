@@ -37,6 +37,7 @@ from urllib.parse import parse_qs, urlparse
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import duckdb
+import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 
@@ -51,6 +52,7 @@ BASEMAP_CACHE = C.OUT / "basemap_world.json"
 # server is serving -- the event run has the map, the grid run has the boxes --
 # so it is named separately rather than assumed to sit beside everything else.
 BOXES = Path(os.environ.get("GAUGE_EVAL_BOXES", str(C.OUT / "boxes_grid.parquet")))
+FDC = Path(os.environ.get("GAUGE_EVAL_FDC", str(C.OUT / "fdc.parquet")))
 
 # The same applies to the two tables behind the overview page. They are
 # written by the grid scorer, beside the boxes, and the map's own run
@@ -85,16 +87,22 @@ SCORE_COLS = [
     "retro_kge", "retro_r", "retro_beta", "retro_gamma", "retro_nse",
     "d_kge", "d_r", "d_beta", "d_gamma", "d_nse",
     "peak_timing_h", "crossing_h", "share_fcst_crossed", "share_obs_crossed",
-    "csi", "pod", "far", "median_event_rp", "median_duration_days",
+    "median_event_rp", "median_duration_days",
 ]
 ARRAY_COLS_LEAD = ["crps_by_lead", "crpss_by_lead", "rps_by_lead",
                    "rpss_by_lead", "n_by_lead"]
 ARRAY_COLS_LEVEL = ["events_by_level", "any_crossed_by_level",
                     "peak_share_by_level", "warn_lead_by_level",
-                    "member_share_by_level"]
+                    "member_share_by_level",
+                    # One value per return-period rung, not one per gauge:
+                    # these are DOUBLE[] in the parquet. Shipping them
+                    # through the scalar path handed the page an array
+                    # where it expected a number, so every layer and every
+                    # group median built on them came out empty.
+                    "csi", "pod", "far"]
 # Enum-coded: the page gets integer codes plus one list of the distinct values.
 ENUM_COLS = ["measures", "shareable", "river_status", "grade", "country",
-             "provider", "fc_tier"]
+             "provider", "fc_tier", "strm_order"]
 
 _payload: bytes | None = None
 _meta: dict = {}
@@ -277,6 +285,58 @@ def build_payload() -> bytes:
     return gz
 
 
+# ---- flow-duration curves, for drawing a panel in percentiles ------------
+#
+# A discharge axis cannot be read across gauges: the same number is a drought
+# on one river and a flood on another. Each gauge's own record turns a flow
+# into a position on one 0-100 scale that means the same thing everywhere.
+#
+# Two curves, because the two axes are not the same quantity. The observation
+# belongs on the GAUGE's curve. The members belong on the MODEL's -- the same
+# argument that puts the Brier threshold on the model's return levels, since
+# ranking the model's discharge inside the gauge's distribution charges the
+# forecast for the model's reach-level bias before the weather is considered.
+# Drawn on the gauge curve BOTH axes get one monotone transform, so no point
+# crosses the 1:1 line and the picture is the m3/s picture, legibly. On the
+# model curve points do move. The panel offers both.
+_fdc = None
+_PGRID = np.arange(101, dtype="float64")
+
+
+def fdc_tables():
+    global _fdc
+    if _fdc is None:
+        if not FDC.exists():
+            _fdc = ({}, {})
+        else:
+            t = pq.read_table(FDC)
+            gid = t.column("gid").to_numpy()
+            g = {}
+            m = {}
+            for i, k in enumerate(gid.tolist()):
+                gv = t.column("gauge_fdc")[i].as_py()
+                mv = t.column("model_fdc")[i].as_py()
+                if gv is not None and len(gv) == _PGRID.size:
+                    g[k] = np.asarray(gv, dtype="float64")
+                if mv is not None and len(mv) == _PGRID.size:
+                    m[k] = np.asarray(mv, dtype="float64")
+            _fdc = (g, m)
+    return _fdc
+
+
+def to_pct(curve, vals):
+    """Where each flow sits on a 0-100 scale of that curve.
+
+    A flat stretch in the curve -- a river that reads zero for months -- maps
+    every flow inside it to the bottom of the stretch rather than its middle,
+    which is the conservative direction: it never claims a dry day was high.
+    """
+    if curve is None:
+        return None
+    out = np.interp(np.asarray(vals, dtype="float64"), curve, _PGRID)
+    return [round(float(v), 2) for v in out]
+
+
 def gauge_boxes(gid: int) -> dict:
     """One gauge's forecasts as shapes: five quantiles against the observation.
 
@@ -293,9 +353,26 @@ def gauge_boxes(gid: int) -> dict:
         "where gid = ? order by obs", [gid]).df()
     meta = pq.read_schema(BOXES).metadata or {}
     lead = int(meta.get(b"lead", b"-1"))
+    rows = [list(row) for row in df.itertuples(index=False)]
+    gfdc, mfdc = fdc_tables()
+    gc, mc = gfdc.get(gid), mfdc.get(gid)
+    pct_gauge = pct_model = None
+    if rows and gc is not None:
+        flat = [v for row in rows for v in row]
+        pg = to_pct(gc, flat)
+        pct_gauge = [pg[i:i + 6] for i in range(0, len(pg), 6)]
+        if mc is not None:
+            # observation on its own curve, the five member quantiles on the
+            # model's -- the plot-level twin of the split thresholds
+            po = to_pct(gc, [r[0] for r in rows])
+            pm = to_pct(mc, [v for row in rows for v in row[1:]])
+            pct_model = [[po[i]] + pm[i * 5:(i + 1) * 5]
+                         for i in range(len(rows))]
     return {
         "lead": lead,
-        "cases": [[r4(v) for v in row] for row in df.itertuples(index=False)],
+        "cases": [[r4(v) for v in row] for row in rows],
+        "cases_pct_gauge": pct_gauge,
+        "cases_pct_model": pct_model,
     }
 
 
@@ -760,6 +837,28 @@ def gauge_detail(gid: int) -> dict:
             # precision the gauge does not have.
             s = str(v)
             out[k] = s[:10] if s.endswith(" 00:00:00") else s
+
+    # The full rank histogram for this gauge, summed over every lead. It is not
+    # in gauge_map.parquet because 52 counts per gauge x 94,409 gauges would
+    # dwarf the opening payload, and the shape is only ever wanted one gauge at
+    # a time.
+    if SCORES_GRID.exists():
+        try:
+            rows = con.execute(
+                f"select rank_counts from read_parquet('{SCORES_GRID}') "
+                "where gid = ? and rank_counts is not null", [gid]).fetchall()
+        except Exception:
+            rows = []
+        total: list[int] = []
+        for (counts,) in rows:
+            if counts is None:
+                continue
+            if not total:
+                total = [0] * len(counts)
+            for i, c in enumerate(counts):
+                total[i] += int(c)
+        if total and sum(total):
+            out["grid_rank_counts"] = total
     return out
 
 
