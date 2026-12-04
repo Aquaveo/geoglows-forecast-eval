@@ -80,6 +80,14 @@ GRID_SCORES = (_Path(os.environ["GAUGE_EVAL_GRID_SCORES"])
 # on separate axes, so it is the one that can say which of the two is failing.
 PEAKBOX = (_Path(os.environ["GAUGE_EVAL_PEAKBOX"])
            if os.environ.get("GAUGE_EVAL_PEAKBOX") else None)
+
+# The GEOGLOWS v2 network table, for stream order. It is a property of the
+# REACH, not of the gauge, so it arrives by river_id and is null for any gauge
+# the matcher never placed. Stream order divides this dataset's performance
+# more sharply than anything else measured, so it belongs in the groupings.
+MODEL_TABLE = _Path(os.environ.get(
+    "GAUGE_EVAL_MODEL_TABLE",
+    "/home/rhuber/development/geoglows-evax/.geoglows-cache/v2-model-table.parquet"))
 META_NAME = "gauge_map.json"
 
 # Every gauge that can be drawn. No filter on river_status, on discharge, or on
@@ -118,6 +126,20 @@ def main() -> None:
     # ---- the gauge universe -------------------------------------------------
     con.execute(f"create or replace table universe as {UNIVERSE}")
     n_univ = con.execute("select count(*) from universe").fetchone()[0]
+
+    # ---- stream order, from the reach the gauge was matched to -------------
+    if MODEL_TABLE.exists():
+        con.execute(f"""
+            create or replace table strm as
+            select LINKNO as river_id, strmOrder as strm_order
+            from read_parquet('{MODEL_TABLE}')
+        """)
+        ns = con.execute("select count(*) from strm").fetchone()[0]
+        print(f"stream order available for {ns:,} reaches from {MODEL_TABLE}")
+    else:
+        con.execute("create or replace table strm as select null::bigint as river_id,"
+                    " null::bigint as strm_order where false")
+        print(f"note: {MODEL_TABLE} absent -- no stream-order column")
 
     # ---- how complete is each record ---------------------------------------
     # Distinct UTC days with a reading, against the days the gauge's own span
@@ -433,6 +455,11 @@ def main() -> None:
             u.river_name, u.station_name, u.country, u.provider, u.agency,
             -- assignment quality: whether a forecast can be scored here at all
             u.grade, u.distance_m, u.area_error,
+            -- LAYER/GROUP: the reach's Strahler stream order, as a label so it
+            -- enum-codes like the other groupings rather than arriving as a
+            -- number the group table would try to take a median of
+            case when sm.strm_order is null then null
+                 else 'order ' || sm.strm_order::varchar end as strm_order,
             -- LAYER: what the gauge measures
             u.n_discharge, u.n_water_level,
             case when u.n_discharge > 0 and u.n_water_level > 0 then 'both'
@@ -470,6 +497,7 @@ def main() -> None:
             gr.* exclude (gid),
             pb.* exclude (gid)
           from universe u
+          left join strm sm      on sm.river_id = u.river_id
           left join density d    on d.gid  = u.gid
           left join fit f        on f.gid  = u.gid
           left join inv iv       on iv.gid = u.gid
