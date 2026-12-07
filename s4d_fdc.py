@@ -38,13 +38,11 @@ import pyarrow.parquet as pq
 
 _sys.path.insert(0, str(_Path(__file__).resolve().parent))
 import config as C
+from retro_store import RetroStore, default_dirs
 
 OUT_NAME = "fdc.parquet"
 NP = 101                                   # percentile 0..100 inclusive
 GRID = np.arange(NP, dtype="float64")
-RETRO = _Path(os.environ.get(
-    "GAUGE_EVAL_RETRO",
-    "/home/rhuber/development/geoglows-evax/.gauge-eval-full"))
 
 
 def gauge_curves():
@@ -67,56 +65,37 @@ def gauge_curves():
 def model_curves(gid_want):
     """One curve per gauge from the retrospective at its assigned reach.
 
-    Several gauges can sit on one reach, so the reach curves are computed once
-    and then handed to every gauge that points at them.
+    Several gauges sit on one reach, so the reach curves are computed once and
+    handed to every gauge that points at them. Reaches come from BOTH
+    retrospective stores -- stage 7's event set and stage 7b's extension --
+    through retro_store, which is why this now covers the whole every-day run
+    rather than the 13,371 reaches the flood events happened to need.
     """
     mt = pq.read_table(C.OUT / "gauges_grid_model.parquet",
                        columns=["gid", "river_id"])
-    g = mt.column("gid").to_numpy()
+    g = mt.column("gid").to_numpy().astype("int64")
     riv = mt.column("river_id").to_numpy(zero_copy_only=False)
+    order = np.argsort(g)
+    g, riv = g[order], riv[order]
 
-    rr = pq.read_table(RETRO / "retro_reaches.parquet")
-    r_id = rr.column("river_id").to_numpy()
-    r_row = rr.column("row").to_numpy()
-    order = np.argsort(r_id)
-    r_id, r_row = r_id[order], r_row[order]
+    # each gauge's reach, -1 where it has none
+    gpos = np.clip(np.searchsorted(g, gid_want), 0, max(g.size - 1, 0))
+    ok = (g.size > 0) & (g[gpos] == gid_want)
+    rv = np.array([int(riv[i]) if (o and riv[i] is not None) else -1
+                   for i, o in zip(gpos, ok)], dtype="int64")
 
-    A = np.load(RETRO / "retro_daily.npy", mmap_mode="r")
-
-    # Which reach rows are actually needed, each computed once.
-    want = np.unique(riv[np.isfinite(riv.astype("float64"))].astype("int64")) \
-        if riv.dtype.kind == "f" else np.unique(riv[riv != None])  # noqa: E711
-    pos = np.searchsorted(r_id, want)
-    pos_c = np.clip(pos, 0, r_id.size - 1)
-    hit = (pos_c < r_id.size) & (r_id[pos_c] == want)
-    want, rows = want[hit], r_row[pos_c[hit]]
-    print(f"  {want.size:,} distinct reaches carry a retrospective", flush=True)
-
-    curves = np.full((want.size, NP), np.nan, dtype="float32")
-    CH = 512
+    want = np.unique(rv[rv >= 0])
+    print(f"  {want.size:,} distinct reaches under these gauges", flush=True)
+    store = RetroStore(default_dirs())
     t0 = time.time()
-    for s in range(0, want.size, CH):
-        sl = rows[s:s + CH]
-        blk = np.asarray(A[sl], dtype="float32")
-        blk = np.where(np.isfinite(blk), blk, np.nan)
-        curves[s:s + CH] = np.nanpercentile(blk, GRID, axis=1).T
-        if (s // CH) % 5 == 0:
-            print(f"    {min(s+CH, want.size):,}/{want.size:,}  "
-                  f"{time.time()-t0:.0f}s", flush=True)
+    curves, have = store.percentiles(want, GRID)
+    print(f"  {int(have.sum()):,} of them carry a retrospective  "
+          f"{time.time()-t0:.0f}s", flush=True)
 
-    # hand each gauge its reach's curve
     out = np.full((gid_want.size, NP), np.nan, dtype="float32")
-    gpos = np.searchsorted(g, gid_want) if (np.diff(g) >= 0).all() else None
-    if gpos is None:
-        o = np.argsort(g); g, riv = g[o], riv[o]
-        gpos = np.searchsorted(g, gid_want)
-    gpos_c = np.clip(gpos, 0, g.size - 1)
-    ok = (g[gpos_c] == gid_want)
-    rv = np.where(ok, riv[gpos_c], -1).astype("int64")
-    p2 = np.searchsorted(want, rv)
-    p2c = np.clip(p2, 0, max(want.size - 1, 0))
-    ok2 = ok & (want.size > 0) & (want[p2c] == rv)
-    out[ok2] = curves[p2c[ok2]]
+    p2 = np.clip(np.searchsorted(want, rv), 0, max(want.size - 1, 0))
+    good = (rv >= 0) & (want.size > 0) & (want[p2] == rv) & have[p2]
+    out[good] = curves[p2[good]]
     return out
 
 
