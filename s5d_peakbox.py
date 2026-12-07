@@ -60,6 +60,7 @@ print(f"reading {len(files)} extract files")
 COLS = ("gid eid init lead rp dur winlo winhi winw nmem "
         "s_tmin s_t25 s_tmed s_t75 s_tmax s_qmin s_q25 s_qmed s_q75 s_qmax "
         "d_tmin d_t25 d_tmed d_t75 d_tmax d_qmin d_q25 d_qmed d_q75 d_qmax "
+        "n_early n_on n_late "
         "line_q line_t obs_q obs_t subratio").split()
 rows = {c: [] for c in COLS}
 skipped = {"no_event": 0, "peak_outside_horizon": 0, "window": 0, "members": 0}
@@ -98,6 +99,24 @@ for fi, f in enumerate(files):
         # per-member peaks: a point each, never collapsed
         d_t = a + np.argmax(dw, axis=1)                    # day offset from init
         d_q = dw.max(axis=1)
+        # Each member's peak DAY against the observed peak DAY. The gauge is a
+        # daily series, so the day is the finest timing question the observation
+        # can pose at all -- and the containment tests do not pose it. They
+        # compare member peak HOURS against a daily stamp pinned at 00:00, which
+        # is why their failures are entirely one-sided and why a run with every
+        # member on the correct day scores as a miss.
+        #
+        # These three counts are matched-resolution and they split the error by
+        # DIRECTION, which no containment statistic does: an ensemble that is
+        # reliably two days late and one that is scattered either side both land
+        # in the same containment bucket and look identical.
+        #
+        # The denominator is nmem, not 51 -- members with a gap in the window
+        # were dropped above, so it varies between MINMEM and 51.
+        ot = opd - D                                       # observed peak day
+        n_early = int((d_t < ot).sum())
+        n_on = int((d_t == ot).sum())
+        n_late = int((d_t > ot).sum())
         s_t = (a * 8 + np.argmax(sw, axis=1)) * 3.0        # hours from init
         s_q = sw.max(axis=1)
         # the collapsed line, for comparison: pointwise median, then its peak
@@ -109,6 +128,7 @@ for fi, f in enumerate(files):
             winlo=lo, winhi=hi, winw=hi - lo + 1, nmem=int(ok.sum()),
             line_q=float(line.max()), line_t=float(a + int(np.argmax(line))),
             obs_q=opk, obs_t=float(opd - D),
+            n_early=n_early, n_on=n_on, n_late=n_late,
             subratio=float(np.median(s_q / np.maximum(d_q, 1e-9))))
         for name, arr in (("s_t", qs[0]), ("s_q", qs[1]), ("d_t", qd[0]), ("d_q", qd[1])):
             for lab, v in zip(("min", "25", "med", "75", "max"), arr):
