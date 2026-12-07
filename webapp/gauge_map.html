@@ -347,6 +347,30 @@ const LAYERS = [
   nullLabel:"No dates",
   note:"The forecast archive starts 2024-07-01. This is the ceiling on what could ever be verified — far more gauges than have actually been scored."},
 
+ /* The one layer that explains the map's empty space.
+  *
+  * Only ~24% of the gauges on this map carry a score, and every other layer
+  * answers that by drawing nothing -- which reads as a result ("the forecast
+  * failed here") when it is a coverage fact ("there was nothing to score
+  * against"). This puts the whole funnel on one screen.
+  *
+  * The bars are tested IN ORDER and the first one a gauge fails is the one it
+  * is painted with, so the counts depend on that order. Permanent
+  * disqualifiers come first -- a gauge with no discharge series or no river
+  * reach can never be scored however long it reports -- and the merely
+  * temporal one comes last, because that is the bar a future archive or a
+  * backfill could clear. Scored gauges are the grey backdrop: this layer is
+  * about the ones that are not.
+  */
+ {k:"why_unscored", g:"Gauge", n:"Why a gauge is not scored", kind:"cat",
+  derive:"whyUnscored", needs:{assigned:false},
+  cats:[{v:"nodisch",c:"#2a78d6",l:"No discharge series (23,125)"},
+        {v:"noreach",c:"#eb6834",l:"No river reach (12,136)"},
+        {v:"window", c:"#a8339a",l:"Record misses the forecast window (34,502)"},
+        {v:"open",   c:"#179a6c",l:"Nothing disqualifies it (1,790)"}],
+  nullLabel:"Scored (22,856)",
+  note:"Every gauge on the map, coloured by the first bar it fails. Grey is scored. Green is the recoverable set \u2014 a discharge gauge, on a reach, still reporting into the archive window, that the pipeline nonetheless did not score; 1,790 of 94,409, so the empty map is a gauge-network fact, not a backlog."},
+
  {k:"river_status", g:"Gauge", n:"Assignment to a river reach", kind:"cat",
   cats:[{v:"assigned",c:CAT[0],l:"Assigned to a reach"},
         {v:"review",c:CAT[1],l:"Needs review"},
@@ -368,18 +392,16 @@ const LAYERS = [
   pal:SEQ_BLUE, lo:0, hi:8, dec:0,
   note:"Excursions above the gauge's own 2-year level inside the archive window — what the gauge says happened, before any question of the forecast."},
 
- /* ---- the forecast. Only 10,611 gauges carry any of this. --------------- */
-
- {k:"d_beta", g:"Forecast", n:"Volume ratio: forecast minus control", kind:"div",
-  lo:-1, hi:1, mid:0, dec:2, scored:1, recommended:1,
-  note:"Each side is mean forecast ÷ mean observed over the run's days; this is the difference between them. Red means the weather forecast runs lower than the same model driven by reanalysis does on the same days — so the gap is the forecast's own contribution, not the model's standing bias."},
-
-
+ /* ---- the forecast. Only 10,611 gauges carry any of this.
+    The two volume-ratio layers (fc_beta, d_beta) were removed: a ratio of
+    15-day means is a weak summary of a flood and it was being read as a
+    bias estimate. Both are still computed and still shown on the gauge
+    detail panel, so nothing in the parquet changed. ------------------- */
 
 
- {k:"fc_beta", g:"Forecast", n:"Volume ratio of the forecast", kind:"div",
-  lo:0, hi:2, mid:1, dec:2, scored:1, noisy:1,
-  note:"Mean forecast ÷ mean observed over the run's days. One is right; red is too low, blue too high, and the centre is 1 rather than 0. A ratio of means over 15 days is well defined — unlike a correlation or a variance ratio over the same 15 days, which is why those are not mapped."},
+
+
+
 
  // GloFAS's headline map layer, rebuilt on this data. Theirs is the longest
  // lead at which CRPSS stays above 0.5. Two things make the number different
@@ -393,9 +415,50 @@ const LAYERS = [
   derive:"skillHorizon",
   note:"The longest lead day at which CRPSS still clears the threshold — the same construction GloFAS puts on its map. Dark is a forecast that stays useful further out. A gauge that never clears it draws as a hollow ring, which is not the same as no skill: CRPSS has to fall below ZERO for that."},
 
- {k:"crpss_by_lead", g:"Forecast", n:"CRPSS by lead day", kind:"div", axis:"lead",
-  lo:-1, hi:1, mid:0, dec:2, scored:1,
-  note:"Continuous ranked probability skill against the gauge's own seasonal climatology. Blue beats climatology, red loses to it. Zero is the break-even line."},
+ /* The flood-window twin of grid_crpss_retro. Until this existed the Forecast
+    group could only be scored against the gauge's seasonal climatology, which
+    inside a flood window charges the forecast the reach's standing offset in
+    full before the weather is considered -- so the SIGN of the group's
+    headline was a property of the reference, not of the model. Pooled over
+    flood windows: -0.21 against climatology, +0.11 against the retrospective.
+    Scalar rather than by-lead on purpose; the lead slice lives in the gauge
+    panel, where it does not cost a row in the layer picker. */
+ {k:"crpss_retro", g:"Forecast", n:"CRPSS vs the retrospective", kind:"div",
+  lo:-1, hi:1, mid:0, dec:2, scored:1, recommended:1,
+  note:"Continuous ranked probability skill inside the flood windows, against the same model driven by reanalysis instead of against the gauge's climatology — so the reach's standing model error is held constant and only what the weather forecast added is scored. Blue beats the reanalysis run, red loses to it. Pooled this is +0.11 where the climatology reference gives −0.21, which is how much of that loss is the model rather than the forecast. The ensemble may hedge where a one-member reference may not, so the like-for-like figure — the ensemble MEAN's absolute error against the retrospective's, +0.04 pooled — is in the gauge panel beside it."},
+
+ /* The absolute twin of the "Peak timing" row in the gauge panel, and the
+    reason it had to exist: that row is a median of SIGNED errors, so a gauge
+    forecast two days early as often as two days late reads 0 h and looks
+    perfect. Over the archive the signed median IS 0.00 h (p10 -48, p90 +48)
+    while this layer's median gauge is 60 h out. Signed answers "early or
+    late", which is a bias; only the absolute form answers "how far out", which
+    is the error. Both are kept, because a large MAPTE beside a near-zero
+    signed median is the signature of scatter rather than bias. */
+ {k:"mapte_h", g:"Forecast", n:"MAPTE, per-run peak time error", kind:"seq",
+  pal:SEQ_WARM, lo:0, hi:120, dec:0, unit:" h", scored:1,
+  note:"Mean over this gauge's runs of the absolute peak time error, the absolute taken per run BEFORE averaging \u2014 that ordering is the whole metric. Dark is worse. The median gauge is 60 h out where the SIGNED median on the same runs reads 0 h: early and late cancel almost exactly, so the signed number measures bias and this one measures error. Two cautions. Each run's value is already the MEDIAN across its 51 members, so member timing scatter cancels before the absolute is taken and this is a floor, not the per-member error. And it is a different instrument from the peak box's own MAPTE in the panel below, which works from the box distance in days and reads lower \u2014 quote one or the other, not both as agreement. The median gauge has only 7 runs behind this, and it is null wherever the peak sat on a run's own first or last sample."},
+
+ /* Series Distance (stage 5f), the only metric here that scores occurrence,
+    size and timing as three separate axes of one event. Four layers because
+    the first two are defined on every gauge and the last two only where a
+    limb exists -- collapsing that difference would hide the occurrence
+    failure inside an amplitude average. */
+ {k:"sd_dir", g:"Forecast", n:"Under or over-flooding", kind:"div",
+  lo:-6, hi:6, mid:0, dec:1, unit:" d", scored:1, recommended:1,
+  note:"Days the gauge was in flood and the member was not, minus days the member flooded when the gauge did not. Red is under-flooding, blue over-flooding. Occurrence alone cannot tell these apart \u2014 a member three days short and one three days long score identically \u2014 which is why the two exceedance counts are stored separately. The map is almost entirely red: 81.2% of runs are miss-dominated against 5.7% false-flood-dominated, median +3 days. The scale is symmetric so that asymmetry stays visible rather than being rescaled away. Each run's value is already a median over its 51 members, so a gauge value is a median of medians."},
+
+ {k:"sd_occ", g:"Forecast", n:"Occurrence disagreement", kind:"seq",
+  pal:SEQ_WARM, lo:0, hi:1, pct:1, dec:2, scored:1,
+  note:"Share of the flood window where this gauge's forecasts and the gauge disagree about whether a flood is under way, each judged against the 90th percentile of its OWN record. Dark is worse; median gauge 0.60. It is a thresholded HEIGHT measure, not a timing one \u2014 correlation with absolute timing is +0.006 and with amplitude +0.522 \u2014 so read it beside the under/over-flooding layer, not beside the peak offset. Defined on every scored gauge, unlike the two layers below."},
+
+ {k:"sd_amp", g:"Forecast", n:"Amplitude, matched limbs", kind:"seq",
+  pal:SEQ_WARM, lo:0, hi:80, dec:1, scored:1,
+  note:"Mean absolute difference between MATCHED points on the matched rise and fall limbs, in percentile points \u2014 a size error with timing taken out, because both limbs are sampled at the same eleven fractions of their own length rather than paired by date. Dark is worse; median gauge 20.2. Null wherever no member rose 4 percentile points inside the window: 51.9% of all members have no limb, leaving 8,268 of the 10,479 gauges with a value here. That exclusion IS the occurrence failure, so this layer is conditioned on the floods the model produced at all. Percentile space compresses the tail hard \u2014 a fivefold discharge miss at the crest can score three points \u2014 so it measures relative rarity, not magnitude."},
+
+ {k:"sd_tim", g:"Forecast", n:"Peak offset, matched limbs", kind:"seq",
+  pal:SEQ_BLUE, lo:0, hi:4, dec:2, unit:" d", scored:1,
+  note:"Mean absolute offset between the member's crest and the gauge's, in whole days; median gauge 1.10 d. Three limits, all of them real. It is integer days because the comparison runs on a daily grid, so it reads narrower than the peak box's 4.75-day member spread measured on the native three-hourly grid. It is censored by the window, since argmax cannot look outside it. And it is defined only where a limb exists, the same 8,268 gauges as amplitude. Use the peak box for any load-bearing timing claim; this one is corroboration."},
 
  {k:"rpss_by_lead", g:"Forecast", n:"RPSS by lead day", kind:"div", axis:"lead",
   lo:-1, hi:1, mid:0, dec:2, scored:1,
@@ -423,7 +486,7 @@ const LAYERS = [
 
  {k:"far", g:"Forecast", n:"FAR (false alarm ratio)", kind:"seq", pal:SEQ_WARM,
   lo:0, hi:1, dec:2, scored:1, axis:"level",
-  note:"Of the days the model flagged, the share where nothing happened. Dark is bad here — this is the one layer where a darker mark is a worse gauge."},
+  note:"Of the days the model flagged, the share where nothing happened. Dark is bad here, as it is on MAPTE and the two rank layers — on most layers a darker mark is a better gauge, so check the legend before reading a map."},
 
  {k:"csi", g:"Forecast", n:"CSI (critical success index)", kind:"seq", pal:SEQ_BLUE,
   lo:0, hi:0.6, dec:2, scored:1, axis:"level",
@@ -442,13 +505,32 @@ const LAYERS = [
   lo:-1, hi:1, mid:0, dec:2, scored:1, recommended:1,
   note:"Continuous ranked probability skill against the gauge's own seasonal climatology, over every day it reported — not only its floods. Blue beats climatology, red loses to it. The median gauge sits near −0.5, so most rivers lose to their own seasonal normal on an ordinary day."},
 
+ /* The same CRPS, divided by a different reference -- and the reference is
+  * most of the answer. Against the gauge's seasonal climatology the median
+  * gauge is deeply negative; against the SAME MODEL driven by reanalysis it is
+  * positive. What the first layer mostly measures is the model's standing
+  * error at the reach, which the forecast inherits and cannot fix. This one
+  * holds that constant and asks what the weather forecast added.
+  *
+  * It is not a like-for-like contest. The retrospective is one deterministic
+  * series, so its CRPS is its absolute error, and 51 members are allowed to
+  * hedge where a single line is not. Pooled, the ensemble beats it by +0.083;
+  * the ensemble MEAN against the same reference is only +0.036, and on the
+  * median gauge that mean is actually WORSE than the retrospective. So a blue
+  * mark here means the ensemble's spread earned the win at least as often as
+  * its centre did.
+  */
+ {k:"grid_crpss_retro", g:"All days", n:"CRPSS vs the retrospective", kind:"div",
+  lo:-1, hi:1, mid:0, dec:2, scored:1, recommended:1,
+  note:"Continuous ranked probability skill against the same model driven by reanalysis instead of against the gauge's climatology \u2014 so the reach's standing model error is held constant and only what the weather forecast added is scored. Blue beats the reanalysis run, red loses to it. Pooled this is +0.08 where the climatology version is \u22121.07, which is the measure of how much of that loss is the model rather than the forecast."},
+
  {k:"grid_rpss", g:"All days", n:"RPSS, every day", kind:"div",
   lo:-1, hi:1, mid:0, dec:2, scored:1,
   note:"The same question over ordered return-period categories — below RP2, RP2–5, RP5–10, above RP10 — which charges a near miss less than a far one. The median gauge is POSITIVE here while CRPSS is negative: the forecast gets the category roughly right while getting the value wrong."},
 
  {k:"grid_spread_ratio", g:"All days", n:"Spread ÷ error", kind:"div",
-  lo:0, hi:2, mid:1, dec:2, scored:1,
-  note:"Ensemble spread divided by the error of the ensemble mean. One is a well-dispersed ensemble; below one is over-confident. Fortin et al. (2014): spread must be the square root of mean variance, which is what this uses."},
+  lo:0, hi:2, mid:0.99, dec:2, scored:1,
+  note:"Ensemble spread divided by the error of the ensemble mean. The neutral point is 0.99, not 1: with 51 members a perfectly dispersed ensemble targets √(m/(m+1)) = 0.990, because the error of the mean carries an extra 1/m of variance the spread does not (Fortin et al. 2014). Below it is over-confident, above it too wide. Spread is the square root of mean variance, which is what this uses."},
 
  {k:"grid_bss_rp2", g:"All days", n:"Brier skill at RP2", kind:"div",
   lo:-1, hi:1, mid:0, dec:2, scored:1,
@@ -466,12 +548,16 @@ const LAYERS = [
   lo:0, hi:3000, dec:0, scored:1,
   note:"How many forecast–observation pairs this gauge contributes. Every skill score above rests on it; where it is small, the gauge is an anecdote."},
 
+ /* NOT `scored` -- n_events and n_runs are gauge facts carried on every row of
+  * the main frame, so valueOf() has to read them from D.cols. Marking them
+  * scored sends the lookup to D.score, which never carries them, and the layer
+  * paints empty. */
  {k:"n_events", g:"Forecast", n:"Floods actually scored", kind:"seq", pal:SEQ_BLUE,
-  lo:0, hi:8, dec:0, scored:1,
+  lo:0, hi:8, dec:0,
   note:"How many of this gauge's floods this run scored. The median is 2 — read every forecast layer above with this one in mind."},
 
  {k:"n_runs", g:"Forecast", n:"Forecast runs behind the score", kind:"seq", pal:SEQ_BLUE,
-  lo:0, hi:60, dec:0, scored:1,
+  lo:0, hi:60, dec:0,
   note:"Events × ladder rungs. More runs is a better-determined gauge, not a better model."},
 ];
 
@@ -524,6 +610,23 @@ function skillHorizonOf(i){
   return best;                       // null = never clears it at any lead
 }
 
+/* First failing bar, tested in the order documented on the layer. Computed on
+   the page rather than in the parquet because the ORDER is an editorial choice
+   -- swap two lines here and the picture changes -- and that choice should be
+   visible beside the legend that explains it, not buried in a scoring run. */
+function whyUnscoredOf(i){
+  if (scoredOf[i] !== undefined) return null;         // grey backdrop
+  const nd = D.cols.n_discharge[i];
+  if (nd === null || nd === undefined || nd === 0) return "nodisch";
+  const rs = D.enums.river_status[D.cols.river_status[i]];
+  if (rs !== "assigned") return "noreach";
+  const cv = D.cols.covers_archive[i];
+  const dw = D.cols.days_with_data[i];
+  if (cv === null || cv === undefined || !cv) return "window";
+  if (dw !== null && dw !== undefined && dw < 365) return "window";
+  return "open";
+}
+
 function recencyOf(i){
   const d = D.cols.days_since_last[i];
   return d === null || d === undefined ? null : d / 365.25;
@@ -536,6 +639,7 @@ function valueAt(i, L){
   if (L.derive === "grade")   return gradeOf(i);
   if (L.derive === "covers")  return coversOf(i);
   if (L.derive === "recency") return recencyOf(i);
+  if (L.derive === "whyUnscored") return whyUnscoredOf(i);
   if (L.derive === "skillHorizon") return skillHorizonOf(i);
   if (L.scored){
     const s = scoredOf[i];
@@ -613,6 +717,11 @@ function resize(){
   draw();
 }
 
+/* The drawn null-marker radius, in screen pixels. draw() and nearest() have to
+   agree on it: one decides what overlaps on screen, the other what a click is
+   allowed to reach. Two copies of this expression would drift apart. */
+function markerR0(){ return Math.max(0.9, Math.min(2.6, 0.5 + view.s * 0.32)); }
+
 /* ---------------------------------------------------------------- the draw */
 function draw(){
   if (!D) return;
@@ -643,7 +752,7 @@ function draw(){
   // Null state: a hollow ring, smaller. Shape and size carry it, not hue --
   // a grey fill sits dE 15.0 from the aqua slot, which is the floor, and a
   // reader should never have to tell "no value" from a category by colour.
-  const r0 = Math.max(0.9, Math.min(2.6, 0.5 + view.s * 0.32));
+  const r0 = markerR0();
   ctx.lineWidth = 1; ctx.strokeStyle = NULLC;
   ctx.beginPath();
   for (const i of nulls){
@@ -677,8 +786,18 @@ function draw(){
 
   if (picked !== null && visible(picked)){
     const x = px(D.cols.lon[picked]), y = py(D.cols.lat[picked]);
+    /* The ring says WHICH gauge is selected; it must not also say the gauge has
+       a value. A solid 2px disc of ink at this radius swallows the 1px hollow
+       mark underneath it, so every null gauge read as a filled one the moment
+       it was clicked -- and on a Forecast layer that is 62,021 of them.
+       Dashed for a gauge with no value, solid for one with a value: shape, not
+       hue, exactly as the null marker above already does it, so it survives
+       colour-blindness and a greyscale print alike. */
+    const hollow = rampColor(valueAt(picked), layer) === null;
     ctx.strokeStyle = "#1d1d24"; ctx.lineWidth = 2;
+    ctx.setLineDash(hollow ? [3, 3] : []);
     ctx.beginPath(); ctx.arc(x, y, r1 + 3.5, 0, 6.2832); ctx.stroke();
+    ctx.setLineDash([]);   // never leak the dash into the next frame's basemap
   }
 }
 /* Bottom-to-top draw order for a categorical layer.
@@ -768,8 +887,15 @@ function renderLegend(){
   }
 
   let note = L.note;
+  /* Which half of the pipeline scored it decides what "hollow" means here, and
+     the two are different populations. Saying "a scored flood" under an
+     All-days layer was simply false -- those layers are scored on every day a
+     gauge reported, including the 11,538 gauges that never flooded at all,
+     which are exactly the gauges those layers exist to show. */
   if (L.scored)
-    note += " Only gauges with a scored flood carry this; the rest are hollow.";
+    note += L.g === "All days"
+      ? " Only gauges scored on every day carry this; the rest are hollow."
+      : " Only gauges with a scored flood carry this; the rest are hollow.";
   if (L.ladder && D.meta.ladder)
     note += ` Rungs fetched: ${D.meta.ladder.join(", ")} days.`;
 
@@ -813,6 +939,30 @@ async function showGauge(i){
     <div class="st">${g.provider || "—"}${g.country ? " · " + g.country : ""} ·
       gauge ${g.gid}${g.river_id ? " · reach " + g.river_id : ""}</div>`;
 
+  const others = coincident(i);
+  if (others.length){
+    const hasVal = j => rampColor(valueAt(j), layer) !== null;
+    const dist = j => Math.hypot(D.cols.lon[j] - D.cols.lon[i],
+                                 D.cols.lat[j] - D.cols.lat[i]);
+    /* Valued first, then nearest. At a world view the mark is about a degree
+       wide, so "overlapping" can run to dozens of gauges and an unsorted,
+       uncapped list is unusable. The ones carrying a colour are the only ones
+       the reader could have been aiming at, so they go at the front. */
+    const rest = others.slice().sort((a, b) =>
+      ((hasVal(b) ? 1 : 0) - (hasVal(a) ? 1 : 0)) || (dist(a) - dist(b)));
+    const show = rest.slice(0, 7), hidden = rest.length - show.length;
+    html += `<section><h3>Also at this spot</h3>
+      <div style="display:flex;flex-wrap:wrap;gap:4px">${[i, ...show].map(j =>
+        `<button class="bxtab${j === i ? " on" : ""}" data-pick="${j}"${
+          j === i ? " disabled" : ""}>gauge ${D.cols.gid[j]} · ${
+          hasVal(j) ? "has a value" : "no value"}</button>`).join("")}</div>
+      <div class="hint">${others.length + 1} gauges fall inside this one's mark at
+      the current zoom${hidden ? `, ${hidden} of them not listed` : ""} — the ones
+      carrying a value are listed first. The map paints valued gauges over hollow
+      ones and a click prefers a valued one, so the rest are reachable only from
+      here. Zoom in to separate them on the map.</div></section>`;
+  }
+
   html += `<section><h3>The gauge</h3><dl class="kv">
     ${row("Measures", g.measures === "both" ? "discharge and water level"
             : (g.measures || "—").replace("_"," "))}
@@ -855,6 +1005,7 @@ async function showGauge(i){
       <dl class="kv">
       ${row("Days scored", (g.grid_pairs||0).toLocaleString())}
       ${row("CRPSS", fmt(g.grid_crpss))}
+      ${row("CRPSS vs the retrospective", fmt(g.grid_crpss_retro))}
       ${row("RPSS", fmt(g.grid_rpss))}
       ${row("Spread \u00f7 error", fmt(g.grid_spread_ratio))}
       ${row("Brier skill, RP2", fmt(g.grid_bss_rp2))}
@@ -911,14 +1062,25 @@ async function showGauge(i){
   if (g.n_runs){
     html += `<section><h3>Forecast</h3>
       <div class="warnbox">Scored on <b>${g.n_events}</b>
-      flood${g.n_events===1?"":"s"} over ${g.n_runs} runs. The median gauge has two,
-      so treat a single gauge's score as an anecdote and the grouped summary as
-      the result.</div>
+      flood${g.n_events===1?", re-forecast":"s, each one re-forecast"} at every rung of the
+      ${(D.meta.ladder||[]).length || 6}-rung lead ladder
+      (${(D.meta.ladder||[1,3,5,7,10,14]).join(", ")} days ahead) \u2014
+      <b>${g.n_runs}</b> runs in all. A run is one forecast
+      <i>initialisation</i>, so these are repeated looks at the same
+      ${g.n_events} event${g.n_events===1?"":"s"} as the lead shortens, not
+      ${g.n_runs} independent cases. The effective sample here is
+      ${g.n_events}, and the median gauge has two \u2014 treat one gauge as an
+      anecdote and the grouped summary as the result.</div>
       <dl class="kv">
       ${row("Volume ratio, forecast", fmt(g.fc_beta))}
       ${row("Volume ratio, control", fmt(g.retro_beta))}
       ${row("Difference", fmt(g.d_beta))}
-      ${row("Peak timing", fmt(g.peak_timing_h, 0, " h"))}
+      ${row("Peak timing, signed", fmt(g.peak_timing_h, 0, " h"))}
+      ${row("MAPTE, mean |error|", fmt(g.mapte_h, 0, " h"))}
+      ${row("\u2026median |error|", fmt(g.mapte_med_h, 0, " h"))}
+      ${row("\u2026runs behind it", fmt(g.n_peak_timing, 0))}
+      ${row("CRPSS vs the retrospective", fmt(g.crpss_retro))}
+      ${row("…ensemble mean only", fmt(g.crpss_retro_mean))}
       </dl>
       <div class="hint">Every forecast number sits beside the same model driven by
       reanalysis on the same days. Quote them together: a miss the control also
@@ -933,6 +1095,13 @@ async function showGauge(i){
     html += spark(g.crpss_by_lead, "CRPSS by lead day", "lead day", "CRPSS",
       "Above the zero line the forecast beats the gauge's own seasonal climatology.",
       D.meta.ladder);
+    html += spark(g.crpss_retro_by_lead, "CRPSS by lead day, vs the retrospective",
+      "lead day", "CRPSS",
+      "The same days scored against the model driven by reanalysis rather than " +
+      "against climatology. Above zero the weather forecast beat the reanalysis " +
+      "run on this gauge's floods; the gap between this and the chart above is " +
+      "the reach's standing model error, which the climatology reference charges " +
+      "to the forecast and this one does not.");
     html += spark(g.any_crossed_by_level, "Warning rate by return period",
       "return period", "share of floods",
       "Share of this gauge's floods where at least one of the 51 members crossed " +
@@ -958,14 +1127,39 @@ async function showGauge(i){
   // of numbers to carry in the opening payload for the few that do.
   try {
     const bx = await (await fetch(`/api/boxes?gid=${D.cols.gid[i]}`)).json();
+    const el = document.createElement("section");
+    el.id = "boxpanel";
     if (bx && bx.cases && bx.cases.length) {
-      const el = document.createElement("section");
-      el.id = "boxpanel";
       BX_DATA = bx;
       el.innerHTML = boxPanel(bx);
-      rail.appendChild(el);
+    } else {
+      // An absent panel used to append nothing at all, which reads as a bug
+      // rather than as a gauge that cannot carry one. Say which bar it failed.
+      BX_DATA = null;
+      el.innerHTML = `<h3>Ensemble against the observation</h3>
+        <div class="empty">Not drawn at this gauge. ${whyNoPanel(g)}</div>`;
     }
+    rail.appendChild(el);
   } catch (e) { /* the panel is optional; the rail is still useful without it */ }
+}
+
+/* Why a gauge carries no ensemble panel. The panel is NOT gated on a flood --
+ * every day the gauge reported is a case, capped at 60 per gauge at lead 3 --
+ * so "no scored flood" is never the reason. These four are, in the order the
+ * pipeline applies them, and they account for 66,948 of the 72,039 gauges
+ * without one. Only 4,605 clear every bar and are still missing. */
+function whyNoPanel(g){
+  if (!(g.n_discharge > 0))
+    return `It records water level only (${(g.n_water_level||0).toLocaleString()}
+      readings), and a discharge forecast cannot be verified against a stage.`;
+  if (g.river_id === null || g.river_id === undefined)
+    return "It was never matched to a model reach, so there is no forecast to draw.";
+  if (g.covers_archive === false)
+    return `Its record ends ${g.last_day ? "in " + String(g.last_day).slice(0,4) : "early"},
+      before the forecast archive begins on 2024-07-01. Nothing can ever be scored here.`;
+  if (!(g.fit_nyears > 0))
+    return "Its record is too short to fit return levels, so no case passes the filter.";
+  return "It clears every requirement but was not covered by this run.";
 }
 
 /* ---- the ensemble box-and-whisker panel ------------------------------- *
@@ -978,8 +1172,17 @@ async function showGauge(i){
  * record and a linear axis would stack every case against the origin.
  */
 function boxPanel(d, mode){
-  mode = mode || BX_MODE;
-  BX_MODE = mode;
+  /* BX_MODE is the reader's standing PREFERENCE, carried from gauge to gauge.
+     `mode` is what THIS gauge can actually draw. Keeping the two apart matters:
+     only 13,341 of the 22,370 gauges with cases sit on a reach the
+     retrospective covers, so a gauge with no model curve must fall back for
+     itself alone. Overwriting the preference instead would mean the first such
+     gauge silently demoted every gauge after it. */
+  const avail = m => m === "flow" || (m === "gauge" ? !!d.cases_pct_gauge
+                                                    : !!d.cases_pct_model);
+  if (mode) BX_MODE = mode;                    // an explicit click sets it
+  mode = BX_MODE;
+  if (!avail(mode)) mode = avail("gauge") ? "gauge" : "flow";
   const src = mode === "gauge" ? d.cases_pct_gauge
             : mode === "model" ? d.cases_pct_model
             : d.cases;
@@ -987,8 +1190,6 @@ function boxPanel(d, mode){
   const cases = (src || []).filter(c => c.every(v => v !== null &&
                                                    (pct ? v >= 0 : v > 0)));
   const modes = [["flow","m³/s"],["gauge","percentile"],["model","percentile, split"]];
-  const avail = m => m === "flow" || (m === "gauge" ? d.cases_pct_gauge
-                                                    : d.cases_pct_model);
   const tabs = `<div class="keyrow" style="margin-bottom:4px">` + modes
     .map(([m,n]) => avail(m)
       ? `<button class="bxtab${m===mode?" on":""}" data-bx="${m}">${n}</button>`
@@ -1076,7 +1277,14 @@ function boxPanel(d, mode){
 
 /* Which scale the ensemble panel is drawn on, kept across redraws so switching
    gauges does not silently throw the reader back to m3/s. */
-var BX_MODE = "gauge";
+/* The split axis is the default: the members are ranked inside the MODEL's
+   own retrospective and the observation inside the gauge's record, which is
+   the plot-level twin of the split Brier threshold. Ranking the model's
+   discharge inside the GAUGE's distribution charges the forecast for the
+   reach-level offset before the weather is considered -- at gid 353000015 that
+   offset alone moves the median forecast from the 93rd percentile to the 62nd,
+   against an observed 52nd. Gauges with no retrospective fall back per gauge. */
+var BX_MODE = "model";
 var BX_DATA = null;
 function bxMode(m){
   BX_MODE = m;
@@ -1088,13 +1296,20 @@ function bxMode(m){
 document.addEventListener("click", e => {
   const b = e.target && e.target.closest && e.target.closest(".bxtab[data-bx]");
   if (b && !b.disabled) bxMode(b.getAttribute("data-bx"));
+  const p = e.target && e.target.closest && e.target.closest(".bxtab[data-pick]");
+  if (p && !p.disabled) showGauge(+p.getAttribute("data-pick"));
 });
 
 /* A sparkline with both axes named and a line on how to read it -- a bare
    sparkline with no scale is decoration. */
 function spark(arr, title, xlab, ylab, how, rungs, xticks, domain){
   if (!arr || !arr.some(v => v !== null && v !== undefined)) return "";
-  const w = 320, h = 104, pl = 34, pb = 30, pt = 8, pr = xticks ? 20 : 6;
+  // Two columns on the left, not one: the rotated title gets x 4-16 and the
+  // tick values are right-aligned to end at pl-5, so neither can reach the
+  // other. h grew with pl because the title is set along the PLOT band, and
+  // "share of floods" at 9px needs about 67px of it.
+  const w = 320, h = 112, pl = 48, pb = 30, pt = 8, pr = xticks ? 20 : 6;
+  const ym = (pt + h - pb) / 2;
   const vals = arr.map(v => (v === null || v === undefined) ? null : v);
   const good = vals.filter(v => v !== null);
   let lo, hi;
@@ -1123,10 +1338,12 @@ function spark(arr, title, xlab, ylab, how, rungs, xticks, domain){
   return `<div style="margin-top:12px"><h3>${title}</h3>
     <svg class="spark" viewBox="0 0 ${w} ${h}" role="img" aria-label="${title}">
       ${zl}
-      <text x="4" y="${pt+8}" font-size="9" fill="#7b88a1">${hi.toFixed(2)}</text>
-      <text x="4" y="${h-pb}" font-size="9" fill="#7b88a1">${lo.toFixed(2)}</text>
-      <text x="4" y="${(h)/2}" font-size="9" fill="#7b88a1"
-        transform="rotate(-90 10 ${h/2})" text-anchor="middle">${ylab}</text>
+      <text x="${pl-5}" y="${pt+4}" font-size="9" fill="#7b88a1"
+        text-anchor="end">${hi.toFixed(2)}</text>
+      <text x="${pl-5}" y="${h-pb}" font-size="9" fill="#7b88a1"
+        text-anchor="end">${lo.toFixed(2)}</text>
+      <text x="11" y="${ym}" font-size="9" fill="#7b88a1"
+        transform="rotate(-90 11 ${ym})" text-anchor="middle">${ylab}</text>
       <path d="${pts}" fill="none" stroke="#2a78d6" stroke-width="2"/>
       ${dots}${tickLabels}
       <text x="${(w+pl)/2}" y="${h-3}" font-size="9" fill="#7b88a1"
@@ -1360,10 +1577,15 @@ function cardScorecard(){
      "Continuous ranked probability skill against each gauge's own seasonal climatology."],
     ["CRPSS, gauges that flooded", h.crpss_med_flooded, null, h.flooded,
      "The same score restricted to gauges that exceeded RP2 at least once."],
-    ["RPSS", h.rpss_med, p.rpss, h.gauges,
-     "Over ordered return-period bands. READ THE NOTE — this number is degenerate."],
+    // The unconditional RPSS row is deliberately absent. It read +0.77, and
+    // that number was a majority of gauges scoring exactly 1.0 by construction
+    // rather than a forecast doing well -- see the warnbox. A figure that has
+    // to be printed next to "this number is degenerate" does not belong on a
+    // scorecard: a reader who skims the table takes the number and leaves the
+    // caveat behind. Only the conditioned version is shown.
     ["RPSS, gauges that flooded", h.rpss_med_flooded, null, h.flooded,
-     "The honest version: gauges where the categories were actually exercised."],
+     "Over ordered return-period bands, on the gauges where those bands were " +
+     "actually exercised. There is no unconditional version in this table on purpose."],
     ["Spread ÷ error", h.sr_med, p.sr, h.gauges, false,
      "Ensemble spread over the error of the ensemble mean. One is well dispersed."],
     ["Brier skill, RP2", h.bss_med, p.bss, h.bss_n,
@@ -1382,15 +1604,21 @@ function cardScorecard(){
       <br><br><b>Pooling.</b> The pooled column sums raw scores across gauges, so one
       river carrying a thousand cumecs outweighs a hundred small ones. It answers
       "how much error is there in total". The median column answers "how does a
-      typical gauge do". They disagree by more than a point on CRPSS and they
-      disagree about the <i>sign</i> on RPSS. Neither is wrong; quoting one alone is.
-      <br><br><b>RPSS is degenerate on a quiet gauge.</b>
+      typical gauge do". They disagree by more than a point on CRPSS. Neither is
+      wrong; quoting one alone is.
+      <br><br><b>Why there is no unconditional RPSS row.</b>
       ${(h.rpss_trivial||0).toLocaleString()} of ${(h.gauges||0).toLocaleString()}
       gauges — ${((h.rpss_trivial/h.gauges)*100).toFixed(0)}% — never put a single
       member above RP2 and never flooded, so their RPS is exactly zero and their
       RPSS is 1 by construction. That is not skill: it is a climatology being
-      charged for admitting any chance of a flood on a river that had none. The
-      unconditional median sits inside that mass of 1.0s. Use the conditioned row.</div>
+      charged for admitting any chance of a flood on a river that had none.
+      They do not drag the median upward — they sit <i>above</i> it, and
+      conditioning barely moves it: ${num(h.rpss_med)} unconditional against
+      ${num(h.rpss_med_flooded)} on the gauges that flooded. The reason the row
+      is gone is the distribution, not the midpoint: two fifths of it is a
+      constant, so its spread, its tails and its pooled counterpart describe the
+      gauge network rather than the forecast. The same caution applies to the
+      "RPSS, every day" map layer, which is still unconditioned.</div>
     <table><thead><tr><th>Metric</th><th>Median gauge</th><th>Pooled</th>
       <th>Gauges</th></tr></thead><tbody>
       ${rows.map(row => {
@@ -1418,6 +1646,7 @@ function cardByLead(){
     ref: 0, refName: "no skill vs climatology", dec: 2,
     series: [
       {n: "CRPSS, pooled", v: L.map(r => r.crpss)},
+      {n: "CRPSS, pooled (fair)", v: L.map(r => r.crpss_fair)},
       {n: "CRPSS, median", v: L.map(r => r.crpss_med)},
     ]});
   return `<div class="card">
@@ -1441,7 +1670,16 @@ function cardByLead(){
           seasonal climatology. The pooled and median CRPSS lines are the same
           quantity computed two ways — the vertical gap between them <i>is</i> the
           pooling effect, drawn to scale. Read the <b>level</b>, not the slope:
-          the slope mixes lead with target date.</div></div>
+          the slope mixes lead with target date.</div>
+        <div class="sparkcap">The <b>fair</b> line is the pooled score with the
+          ensemble-size bias taken out. The standard estimator averages every member
+          against itself as well as against the others, and those
+          ${(OVW.head||{}).members || 51} zero distances make the spread look
+          narrower than it is — which makes CRPS look <i>worse</i> than it is, by
+          roughly 1/m. Measured: 3.1% at 51 members, 7.3% at 11. For one run read on
+          its own the standard line is the conventional number; the fair line is the
+          one to use when comparing ensembles of <b>different sizes</b>, such as
+          11-member reforecasts against this 51-member archive.</div></div>
       <div><h4>How to read it</h4>
         <p class="cap">The two lines answer different questions.
         <b>Pooled</b> sums raw scores across gauges, so a river carrying a
@@ -1787,9 +2025,16 @@ function cardPeakTiming(){
   const clipped = T.filter(r => r.room_before < 2 || r.room_after < 2).map(r => r.d);
   const full = T.filter(r => r.room_before >= 2 && r.room_after >= 2).map(r => r.d);
 
+  // The x axis is `lead` from the peak-box table, which is start_day - init:
+  // days from the run to the START OF THE FLOOD, and negative when the flood
+  // had already begun. It is NOT the 0-14 forecast horizon, and calling it
+  // "lead day" said it was. The height card above has always named it
+  // correctly; this one did not.
   const byLead = L.length ? chartLine({
-    title: "Peak timing containment by lead day", x: L.map(r => r.lead),
-    xlab: "lead day", ylab: "share of runs", dec: 2,
+    title: "Peak timing containment by how far ahead the run started",
+    x: L.map(r => r.lead),
+    xlab: "days from the run to the start of the flood",
+    ylab: "share of runs", dec: 2,
     series: [
       {n: "timing caught",     v: L.map(r => r.day_in)},
       {n: "whole-day reading", v: L.map(r => r.day_loose)},
@@ -1844,17 +2089,50 @@ function cardPeakTiming(){
         <td class="num">${a.mapte_skill == null ? "—" : a.mapte_skill.toFixed(3)}</td></tr>
       <tr><td>MAPTE, pointwise line<div class="rowcap">the collapsed line's own peak
         time</div></td><td class="num">${x2(a.mapte_line)} d</td></tr>
-      <tr><td>Both axes caught<div class="rowcap">the peak box "hit" — timing and height
-        together</div></td><td class="num">${pc(a.hit)}</td></tr>
-      <tr><td>Both axes, inner box<div class="rowcap">inside the 25–75% box, not the
-        full range</div></td><td class="num">${pc(a.iqr_hit)}</td></tr>
+      <tr><td>Both axes caught<div class="rowcap">the peak box "hit" — height inside the
+        members' range <i>and</i> at least one member peaking on the observed
+        day</div></td><td class="num">${pc(a.hit)}</td></tr>
+      <tr><td>Both axes, inner box<div class="rowcap">the 25–75% box: the middle half of
+        members brackets the observed day, and the middle half of their peaks brackets
+        its height</div></td><td class="num">${pc(a.iqr_hit)}</td></tr>
+      ${a.mem_on_day == null ? "" : `
+      <tr><td><b>Members on the observed day</b><div class="rowcap">of all 51 × every run,
+        the share whose own peak day is the observed one</div></td>
+        <td class="num">${pc(a.mem_on_day)}</td></tr>
+      <tr><td>Members peaking early</td><td class="num">${pc(a.mem_early)}</td></tr>
+      <tr><td>Members peaking late</td><td class="num">${pc(a.mem_late)}</td></tr>`}
       </tbody></table>
+    <div class="warnbox"><b>The two "both axes" rows are scored on the DAY, not on an
+      instant.</b> The gauge is a daily series, so the day is the finest timing question
+      it can answer. Pinning the observation to 00:00 and asking whether the members'
+      peak-time range reaches back past it — the published test, and what the two
+      containment rows above still do — fails in one direction only: of the runs the
+      whole-day reading rescues, every one has the entire member range <i>after</i> the
+      stamp and not one before it. It also scored 1,632 runs as misses that had the
+      height contained and all 51 members on the correct day. Moving the axis to the day
+      lifts the hit from 44.7% to ${pc(a.hit)} and the inner box from 5.6% to
+      ${pc(a.iqr_hit)}.<br><br>The early/late split is the part no containment test can
+      give you: an ensemble reliably two days late and one scattered either side land in
+      the same bucket. Read it against the lead — the late share is flat near 41% at
+      every lead while the early share climbs, so lead time moves members out of the
+      right day and into "early", not into "late".</div>
     <div class="ovwgrid">
-      <div><h4>Does timing containment improve with lead?</h4>${byLead}
-        <div class="sparkcap">Timing containment climbs to near 100% and stays there,
-          while the joint line tracks the height axis from the previous section —
-          the box almost always catches <i>when</i>, and the joint hit rate is
-          limited by <i>how big</i> rather than by timing.</div></div>
+      <div><h4>Does timing containment improve the earlier the run starts?</h4>${byLead}
+        <div class="sparkcap"><b>Timing caught</b> — the observed peak <i>instant</i>
+          falls between the earliest and latest of the 51 member peaks.
+          <b>Whole-day reading</b> — the same test, but the observation is allowed
+          its whole 24 hours rather than just its starting instant, so it is always
+          the higher of the two. <b>Both axes</b> — timing caught <i>and</i> the
+          observed peak height inside the members' range: the peak box's own hit.
+          <br><br><b>Read the climb as the box growing, not the timing improving.</b>
+          Over the same span the members' peak times spread from
+          ${L[0] && L[0].tspread != null ? x2(L[0].tspread) + " days" : "about a day"}
+          to ${(() => { const t = L.map(r => r.tspread).filter(v => v != null);
+            return t.length ? x2(Math.max(...t)) + " days" : "nearly five days"; })()},
+          and a wider range catches more by construction. Once timing containment
+          saturates the joint line is simply the height line — at the long leads the
+          two differ by well under a point — so the hit rate is limited by
+          <i>how big</i>, never by <i>when</i>.</div></div>
       <div><h4>Do the members agree more as the flood nears?</h4>${byNear}
         <div class="sparkcap">The window is held at 5 days wide, so the members have
           the same room to spread${full.length ? ` at every point from day ${full[0]}
@@ -2268,6 +2546,16 @@ function fillLayers(){
 function onLayer(){
   layer = LAYERS.find(l => l.k === $("layer").value && l.g === $("group").value)
           || LAYERS[0];
+  /* A layer may declare a filter it cannot be read through. Only the coverage
+     funnel does, and it has to: "Assigned only" is ON by default, and that is
+     itself one of the funnel's own bars -- so the layer whose job is to show
+     the 12,136 gauges with no river reach was opening with every one of them
+     hidden and the legend reading "No river reach (12,136)  0". The chip is
+     released, not disabled: the user can put it straight back on. */
+  if (layer.needs && layer.needs.assigned === false && filt.assigned){
+    filt.assigned = false;
+    $("fAssigned").setAttribute("aria-pressed", "false");
+  }
   $("leadCtl").hidden  = layer.axis !== "lead";
   $("levelCtl").hidden = layer.axis !== "level";
   $("thrCtl").hidden   = layer.axis !== "thr";
@@ -2283,7 +2571,45 @@ function nearest(mx, my){
     const d = dx*dx + dy*dy;
     if (d < bd){ bd = d; best = i; }
   }
+  /* Gauges share coordinates. 6,992 visible pairs coincide exactly, and 931
+     hollow gauges sit on the very pixel of a coloured one. The scan above keeps
+     the FIRST row at the minimum distance, so a tie was settled by row index:
+     on the Mekong three gauges share (100.1, 20.27) and the one at row 5,306
+     took every click, while the only scored one, at row 74,242, could not be
+     selected at all. Valued marks are painted OVER hollow ones, so the dot
+     under the cursor was precisely the gauge the click would not return.
+
+     So promote a valued gauge that overlaps the winner. The radius is the drawn
+     marker, not the 9px click tolerance, so this fires only where the two
+     genuinely share ink -- clicking a lone hollow gauge still selects it. */
+  if (best !== null && rampColor(valueAt(best), layer) === null){
+    const co = 2 * markerR0() / view.s;
+    const blon = D.cols.lon[best], blat = D.cols.lat[best];
+    let alt = null, ad = Infinity;
+    for (let i = 0; i < D.n; i++){
+      if (i === best || !visible(i)) continue;
+      const dx = D.cols.lon[i] - blon, dy = D.cols.lat[i] - blat;
+      const d = dx*dx + dy*dy;
+      if (d <= co*co && d < ad && rampColor(valueAt(i), layer) !== null){
+        ad = d; alt = i;
+      }
+    }
+    if (alt !== null) return alt;
+  }
   return best;
+}
+
+/* Every other visible gauge sharing the clicked one's ink, so the panel can
+   offer them by name instead of the page silently choosing for the reader. */
+function coincident(i){
+  const co = 2 * markerR0() / view.s, out = [];
+  const lon = D.cols.lon[i], lat = D.cols.lat[i];
+  for (let j = 0; j < D.n; j++){
+    if (j === i || !visible(j)) continue;
+    const dx = D.cols.lon[j] - lon, dy = D.cols.lat[j] - lat;
+    if (dx*dx + dy*dy <= co*co) out.push(j);
+  }
+  return out;
 }
 
 function boot(data){

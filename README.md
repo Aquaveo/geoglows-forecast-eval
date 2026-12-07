@@ -16,10 +16,21 @@ each one — then collapses that to one row per gauge for the map.
 | [geoglows-historical-eval](../geoglows-historical-eval) | the **retrospective**, 1940 onward | the whole paired daily record |
 | geoglows-evax | one reach, one event, in the browser | an uploaded gauge CSV |
 
-The third is the app this grew out of, and still depends on: every metric here
-is computed by the app's own `src/lib`, vendored under
-[`vendor/evax-lib`](vendor/README.md) so a batch number and an app number are
-the same number. **The app is the source of truth for metric code.**
+The third is the app this grew out of, and still depends on. **The app is the
+source of truth for metric code** — but which stages honour that differs, and
+the distinction matters when a number is quoted:
+
+| | scores | metric code |
+|---|---|---|
+| **event run** — `s5_assemble`, `s5_score`, `s5h_rps_timing_tolerance`, `s6_rollup` | flood windows | `score.ts`, over the app's own `src/lib` vendored under [`vendor/evax-lib`](vendor/README.md). A batch number and an app number are the same number. |
+| **grid run** — `s5c_score_grid` and the stages built on it | every gauge, every day | its own vectorised numpy. `crps_batch` reimplements CRPS deliberately, for speed: 350,000 sorts per init date across 229 dates is not something `score.ts` can carry. |
+
+The grid run is what every "All days" layer on the map rests on, so that second
+row covers more of the page than it looks. The reimplementation is faithful —
+checked against the app's brute-force form, agreeing to 4.3e-14 at 11 members
+and 8.5e-14 at 51 — but `vendor/sync.sh` does not watch it, so the agreement is
+not currently guarded by anything. Treat a change to either side as a change to
+both until that guard exists.
 
 ## What you need
 

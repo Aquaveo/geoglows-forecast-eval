@@ -235,6 +235,23 @@ def main() -> None:
                    median(nse - retro_nse)         as d_nse,
                    count(kge - retro_kge)          as n_paired,
                    median(peak_timing_hours)       as peak_timing_h,
+                   -- MAPTE. The absolute value is taken PER RUN, before any
+                   -- aggregation, and that ordering is the whole point. The
+                   -- signed median above cancels early against late: over the
+                   -- archive it reads 0.00 h (p10 -48, p90 +48) while the
+                   -- typical gauge is a full day out. Signed answers "does the
+                   -- model run early or late", which is a BIAS; it cannot
+                   -- answer "how far out is the peak", which is the ERROR.
+                   -- Both are kept because a gauge with a large MAPTE and a
+                   -- near-zero signed median is scattered, not biased, and the
+                   -- pair is the only way to tell those apart.
+                   avg(abs(peak_timing_hours))     as mapte_h,
+                   median(abs(peak_timing_hours))  as mapte_med_h,
+                   -- Backing count. peakTimingHours is null wherever the peak
+                   -- sat on a run's own first or last finite sample, which is
+                   -- a fact about the window, not a model failure -- so a thin
+                   -- mark here means a short record, not a good forecast.
+                   count(peak_timing_hours)        as n_peak_timing,
                    median(crossing_hours)          as crossing_h,
                    avg(case when crossed_fcst then 1.0 else 0.0 end) as share_fcst_crossed,
                    avg(case when crossed_obs  then 1.0 else 0.0 end) as share_obs_crossed

@@ -62,6 +62,18 @@ PEAKBOX = Path(os.environ.get("GAUGE_EVAL_PEAKBOX",
 GRID_DIR = Path(os.environ.get("GAUGE_EVAL_GRID_DIR", str(BOXES.parent)))
 RELIABILITY = GRID_DIR / "reliability_grid.parquet"
 SCORES_GRID = GRID_DIR / "scores_grid.parquet"
+CRPSS_RETRO = GRID_DIR / "crpss_retro.parquet"
+# The flood-window twin of the above. This one IS a product of the event run,
+# so it sits beside gauge_map.parquet rather than in the grid directory, but it
+# is still joined at serve time for the same reason: re-scoring the events
+# should not force a rebuild of the map table.
+CRPSS_RETRO_EV = C.OUT / "crpss_retro_events.parquet"
+# Series Distance (stage 5f). Also a product of the event run, and joined at
+# serve time for the same reason as the line above: re-running s5f should not
+# force a rebuild of the map table. It is named separately because the stage
+# writes wherever it was told to, which is often not beside gauge_map.parquet.
+SERIES_DIST = Path(os.environ.get("GAUGE_EVAL_SD",
+                                  str(C.OUT / "series_distance.parquet")))
 
 
 # Columns every gauge has. Sent for all n rows.
@@ -87,6 +99,10 @@ SCORE_COLS = [
     "retro_kge", "retro_r", "retro_beta", "retro_gamma", "retro_nse",
     "d_kge", "d_r", "d_beta", "d_gamma", "d_nse",
     "peak_timing_h", "crossing_h", "share_fcst_crossed", "share_obs_crossed",
+    # Absolute peak-time error. Separate columns rather than a sign flip on
+    # peak_timing_h: the absolute value is taken per run before aggregating,
+    # so it cannot be derived from the signed median the page already has.
+    "mapte_h", "mapte_med_h", "n_peak_timing",
     "median_event_rp", "median_duration_days",
 ]
 ARRAY_COLS_LEAD = ["crps_by_lead", "crpss_by_lead", "rps_by_lead",
@@ -262,6 +278,130 @@ def build_payload() -> bytes:
     for c in ARRAY_COLS_LEAD + ARRAY_COLS_LEVEL + garrs:
         sc[c] = [aslist(row) for row in sdf[c].tolist()]
 
+    # CRPSS against the model driven by reanalysis, instead of against the
+    # gauge's own seasonal climatology. Joined here rather than written into
+    # gauge_map.parquet because it is a product of the all-days run while the
+    # map table is built by the event run: joining at serve time means
+    # re-scoring one never forces a rebuild of the other.
+    #
+    #   1 - sum(CRPS of the 51 members) / sum(AE of the retrospective)
+    #
+    # The denominator is an absolute error because the CRPS of a deterministic
+    # point forecast IS its absolute error -- the only reason a one-member
+    # reference can stand inside a CRPS skill score at all. Both sums are
+    # restricted to the days the retrospective covers, which is why the
+    # numerator is sum_crps_on_retro and not sum_crps.
+    sc["grid_crpss_retro"] = [None] * len(scored)
+    if CRPSS_RETRO.exists():
+        rdf = con.execute(
+            "select gid, sum(sum_crps_on_retro) as num, "
+            "sum(sum_ae_retro) as den "
+            f"from read_parquet('{CRPSS_RETRO}') group by gid"
+        ).df()
+        spos = {int(g): i for i, g in enumerate(sdf.gid)}
+        hit = 0
+        for g, num, den in zip(rdf.gid, rdf.num, rdf.den):
+            i = spos.get(int(g))
+            if i is None or not np.isfinite(den) or den <= 0:
+                continue
+            sc["grid_crpss_retro"][i] = r4(1.0 - num / den)
+            hit += 1
+        print(f"  CRPSS vs the retrospective on {hit:,} gauges")
+    else:
+        print(f"  no {CRPSS_RETRO.name} -- the retrospective CRPSS layer "
+              "will be empty")
+
+    # The same question asked inside the flood windows (stage 5g). The
+    # every-day layer above and this one disagree in SIGN against climatology
+    # and agree against the retrospective, which is the whole argument for
+    # carrying both: pooled, the flood windows give -0.21 on the climatology
+    # reference and +0.11 on this one.
+    #
+    # Two columns, because they answer different questions. sum_crps is the
+    # 51-member ensemble, which is allowed to hedge where a point forecast is
+    # not; sum_crps_mae is the ensemble MEAN's absolute error, which is the
+    # like-for-like comparison against a deterministic retrospective. The
+    # ensemble figure flatters the forecast and is the one usually quoted, so
+    # both are carried and the layer note says which is which.
+    sc["crpss_retro"] = [None] * len(scored)
+    sc["crpss_retro_mean"] = [None] * len(scored)
+    sc["crpss_retro_by_lead"] = [None] * len(scored)
+    if CRPSS_RETRO_EV.exists():
+        spos = {int(g): i for i, g in enumerate(sdf.gid)}
+        edf = con.execute(
+            "select gid, sum(sum_crps) as num, sum(sum_crps_mae) as num_mean, "
+            "sum(sum_ae_retro) as den "
+            f"from read_parquet('{CRPSS_RETRO_EV}') group by gid").df()
+        hit = 0
+        for g, num, num_mean, den in zip(edf.gid, edf.num, edf.num_mean, edf.den):
+            i = spos.get(int(g))
+            if i is None or not np.isfinite(den) or den <= 0:
+                continue
+            sc["crpss_retro"][i] = r4(1.0 - num / den)
+            if np.isfinite(num_mean):
+                sc["crpss_retro_mean"][i] = r4(1.0 - num_mean / den)
+            hit += 1
+        ldf = con.execute(
+            "select gid, lead, 1 - sum(sum_crps)/nullif(sum(sum_ae_retro),0) as v "
+            f"from read_parquet('{CRPSS_RETRO_EV}') group by gid, lead "
+            "order by gid, lead").df()
+        nlead = int(ldf["lead"].max()) + 1 if len(ldf) else 0
+        for g, grp in ldf.groupby("gid", sort=False):
+            i = spos.get(int(g))
+            if i is None:
+                continue
+            row = [None] * nlead
+            for L, v in zip(grp["lead"], grp["v"]):
+                if v is not None and np.isfinite(v):
+                    row[int(L)] = r4(v)
+            sc["crpss_retro_by_lead"][i] = row
+        print(f"  flood-window CRPSS vs the retrospective on {hit:,} gauges")
+    else:
+        print(f"  no {CRPSS_RETRO_EV.name} -- run s5g_crpss_retro_events.py; "
+              "the flood-window retrospective layers will be empty")
+
+    # Series Distance (stage 5f), collapsed run -> gauge. Each run's value is
+    # ALREADY a median over its 51 members, so a gauge value here is a median
+    # of medians -- the same caution the MAPTE note carries, and the reason the
+    # layer notes say so rather than leaving it to be discovered.
+    #
+    # The isfinite filters are load-bearing, not defensive. amp_med and
+    # abstim_mean are a float NaN rather than a SQL NULL wherever no member
+    # rose far enough to have a limb, so `is not null` does NOT filter them and
+    # median() returns the NaN, which then paints a blank gauge and drags any
+    # quantile-based colour scale with it.
+    for _k in ("sd_occ", "sd_amp", "sd_tim", "sd_dir"):
+        sc[_k] = [None] * len(scored)
+    if SERIES_DIST.exists():
+        spos = {int(g): i for i, g in enumerate(sdf.gid)}
+        ddf = con.execute(
+            "select gid, "
+            "  median(occ_med)     filter (where isfinite(occ_med))     as occ, "
+            "  median(amp_med)     filter (where isfinite(amp_med))     as amp, "
+            "  median(abstim_mean) filter (where isfinite(abstim_mean)) as tim, "
+            "  median(miss_med - extra_med) "
+            "    filter (where isfinite(miss_med) and isfinite(extra_med)) as dir "
+            f"from read_parquet('{SERIES_DIST}') group by gid").df()
+        hit = 0
+        for g, _occ, _amp, _tim, _dir in zip(
+                ddf.gid, ddf.occ, ddf.amp, ddf.tim, ddf["dir"]):
+            i = spos.get(int(g))
+            if i is None:
+                continue
+            if not pd.isna(_occ):
+                sc["sd_occ"][i] = r4(_occ)
+            if not pd.isna(_amp):
+                sc["sd_amp"][i] = r4(_amp)
+            if not pd.isna(_tim):
+                sc["sd_tim"][i] = r4(_tim)
+            if not pd.isna(_dir):
+                sc["sd_dir"][i] = r4(_dir)
+            hit += 1
+        print(f"  Series Distance on {hit:,} gauges")
+    else:
+        print(f"  no {SERIES_DIST.name} -- run s5f_series_distance.py; "
+              "the Series Distance layers will be empty")
+
     # n_runs lives in the main frame, not the score frame -- it is a gauge fact
     n_event = int(df["n_runs"].notna().sum())
     n_grid = int(sdf["grid_pairs"].notna().sum()) if "grid_pairs" in sdf else 0
@@ -380,7 +520,7 @@ def gauge_boxes(gid: int) -> dict:
 # 1,917,252 forecast-observation pairs into 1,917,000 -- fine for a score,
 # wrong for the sample size the reader uses to judge it.
 COUNTS = {"gauges", "pairs", "n", "events", "bss_n", "flooded", "rpss_trivial",
-          "lead", "n_ref", "rps_n", "runs", "rp", "d"}
+          "lead", "n_ref", "rps_n", "runs", "rp", "d", "gauges_limb"}
 
 
 def keep(name, v):
@@ -637,6 +777,41 @@ def overview() -> dict:
     pb: dict = {}
     if PEAKBOX.exists():
         pf = f"read_parquet('{PEAKBOX}')"
+        # The containment tests need a timing axis matched to the observation.
+        # s5d_peakbox writes per-member peak-DAY counts for that; an older
+        # table has not got them, so fall back to the instant tests and say so.
+        pbcols = {c[0] for c in con.execute(f"describe select * from {pf}")
+                  .fetchall()}
+        day_res = {"n_on", "n_early", "n_late", "nmem"} <= pbcols
+        print("  peak box: timing axis is "
+              + ("the member peak DAY" if day_res
+                 else "the 00:00 instant -- no n_on column, rebuild s5d"))
+        timing_sql = """
+                   -- Matched resolution. The gauge is a daily series, so the
+                   -- DAY is the finest timing question the observation can
+                   -- pose. day_in below pins it to 00:00 and then asks an
+                   -- hourly question of it, which fails in one direction only
+                   -- -- every run the loose reading rescues has the whole
+                   -- member range AFTER the stamp, not one before it -- and
+                   -- files a run with all 51 members on the correct day as a
+                   -- miss. 1,632 such runs also had the height contained.
+                   n_on > 0                                      as day_hit,
+                   -- The middle half of the members, read off the three
+                   -- ordered bins: p25 <= obs_day iff at least a quarter of
+                   -- members sit at or below it, and p75 >= obs_day iff at
+                   -- most three quarters sit strictly below. Exact on the
+                   -- bins; being a step function it cannot resolve inside one.
+                   (n_early + n_on) >= 0.25 * nmem
+                     and n_early <= 0.75 * nmem                  as iqr_day_hit,
+        """ if day_res else """
+                   s_tmin <= obs_t*24.0 and s_tmax >= obs_t*24.0 as day_hit,
+                   s_t25  <= obs_t*24.0 and s_t75  >= obs_t*24.0 as iqr_day_hit,
+        """
+        member_sql = """
+            sum(n_on)::double    / nullif(sum(nmem), 0) as mem_on_day,
+            sum(n_early)::double / nullif(sum(nmem), 0) as mem_early,
+            sum(n_late)::double  / nullif(sum(nmem), 0) as mem_late,
+        """ if day_res else ""
         base = """
           with r as (
             select *,
@@ -661,13 +836,16 @@ def overview() -> dict:
                    end                                           as d_time_ref,
                    -- the generous reading of the same test: the observation
                    -- has a DAY, not an instant, so let the whole day count
-                   s_tmax >= obs_t*24.0 and s_tmin <= (obs_t+1)*24.0 as day_loose
+                   s_tmax >= obs_t*24.0 and s_tmin <= (obs_t+1)*24.0 as day_loose,
+TIMING
             from PF where obs_q > 0)
-        """.replace("PF", pf)
+        """.replace("TIMING", timing_sql.rstrip().rstrip(",")).replace("PF", pf)
         agg = """
             count(*)                              as runs,
-            avg((day_in and height_in)::int)      as hit,
-            avg((iqr_day and iqr_height)::int)    as iqr_hit,
+            avg((day_hit and height_in)::int)     as hit,
+            avg((iqr_day_hit and iqr_height)::int) as iqr_hit,
+            avg(day_hit::int)                     as day_hit,
+        """ + member_sql + """
             avg(day_in::int)                      as day_in,
             avg(day_loose::int)                   as day_loose,
             avg(height_in::int)                   as height_in,
@@ -727,6 +905,51 @@ def overview() -> dict:
         pb["gauges"] = int(con.execute(
             f"select count(distinct gid) from {pf} where obs_q > 0").fetchone()[0])
 
+    # -- Series Distance (stage 5f) ---------------------------------------
+    #
+    # The duration axis, which the peak box above structurally cannot reach: it
+    # keeps each member's crest as a point and says nothing about what happens
+    # after it. Series Distance matches the whole rise and fall limb instead.
+    #
+    # TWO SAMPLES, DELIBERATELY. The headline counts are over every run,
+    # because occurrence is defined for every member. The component table is
+    # over the runs where members, the collapsed line AND the retrospective all
+    # produce a limb, because otherwise the three columns are each defined on a
+    # different subset and the comparison between them is not like for like.
+    sd = None
+    if SERIES_DIST.exists():
+        sdq = f"read_parquet('{SERIES_DIST}')"
+        h = con.execute(f"""
+            select count(*)                                   as runs,
+                   count(distinct gid)                        as gauges,
+                   count(distinct case when isfinite(amp_med)
+                                       then gid end)          as gauges_limb,
+                   sum(n_flat) / nullif(sum(nmem), 0)         as no_limb,
+                   median(obs_days_over)                      as gauge_days,
+                   median(ov_med)                             as member_days,
+                   median(miss_med)                           as missed,
+                   median(extra_med)                          as extra,
+                   avg(case when miss_med  > extra_med
+                            then 1.0 else 0.0 end)            as miss_dom,
+                   avg(case when extra_med > miss_med
+                            then 1.0 else 0.0 end)            as extra_dom
+            from {sdq}""").df().to_dict("records")[0]
+        m = con.execute(f"""
+            select count(*)                  as n,
+                   median(occ_med)           as m_occ,
+                   median(amp_med)           as m_amp,
+                   median(abstim_mean)       as m_tim,
+                   median(line_occ)          as l_occ,
+                   median(line_amp)          as l_amp,
+                   median(abs(line_tim))     as l_tim,
+                   median(retro_occ)         as r_occ,
+                   median(retro_amp)         as r_amp,
+                   median(abs(retro_tim))    as r_tim
+            from {sdq}
+            where isfinite(amp_med) and isfinite(line_amp)
+              and isfinite(retro_amp)""").df().to_dict("records")[0]
+        sd = {k: keep(k, v) for k, v in {**h, **m}.items()}
+
     # WHAT SAMPLE IS THIS? The scorer records it; older files predate that, so
     # fall back on max(n) at one lead -- a gauge reporting on every scored date
     # contributes exactly one pair per init date, so the maximum IS the count.
@@ -753,6 +976,7 @@ def overview() -> dict:
         "ok": True,
         "sample": sample,
         "peakbox": pb,
+        "seriesDistance": sd,
         "leads": [int(x) for x in by_lead.lead],
         "byLead": [{k: keep(k, v) for k, v in row.items()}
                    for row in by_lead.to_dict("records")],
@@ -859,6 +1083,56 @@ def gauge_detail(gid: int) -> dict:
                 total[i] += int(c)
         if total and sum(total):
             out["grid_rank_counts"] = total
+
+    # CRPSS against the retrospective is joined at serve time in build_payload
+    # rather than living in gauge_map.parquet, so this endpoint has to repeat
+    # the join. Without it the detail row beside the map layer reads "--" on
+    # every gauge while the dot the user just clicked is coloured, which looks
+    # like the gauge is missing data rather than like two code paths
+    # disagreeing. Same expression as build_payload, restricted to one gid.
+    if CRPSS_RETRO.exists():
+        try:
+            got = con.execute(
+                "select sum(sum_crps_on_retro), sum(sum_ae_retro) "
+                f"from read_parquet('{CRPSS_RETRO}') where gid = ?", [gid]
+            ).fetchone()
+        except Exception:
+            got = None
+        if got and got[0] is not None and got[1] is not None:
+            num, den = float(got[0]), float(got[1])
+            if np.isfinite(num) and np.isfinite(den) and den > 0:
+                out["grid_crpss_retro"] = r4(1.0 - num / den)
+
+    # Likewise the flood-window version, plus its lead slice -- the panel draws
+    # that as a sparkline beside the climatology one, and the gap between the
+    # two curves is the reach's standing model error.
+    if CRPSS_RETRO_EV.exists():
+        try:
+            got = con.execute(
+                "select sum(sum_crps), sum(sum_crps_mae), sum(sum_ae_retro) "
+                f"from read_parquet('{CRPSS_RETRO_EV}') where gid = ?", [gid]
+            ).fetchone()
+        except Exception:
+            got = None
+        if got and got[2] is not None and float(got[2]) > 0:
+            den = float(got[2])
+            if got[0] is not None:
+                out["crpss_retro"] = r4(1.0 - float(got[0]) / den)
+            if got[1] is not None:
+                out["crpss_retro_mean"] = r4(1.0 - float(got[1]) / den)
+        try:
+            rows = con.execute(
+                "select lead, 1 - sum(sum_crps)/nullif(sum(sum_ae_retro),0) "
+                f"from read_parquet('{CRPSS_RETRO_EV}') where gid = ? "
+                "group by lead order by lead", [gid]).fetchall()
+        except Exception:
+            rows = []
+        if rows:
+            span = [None] * (int(max(r[0] for r in rows)) + 1)
+            for L, v in rows:
+                if v is not None and np.isfinite(v):
+                    span[int(L)] = r4(v)
+            out["crpss_retro_by_lead"] = span
     return out
 
 
