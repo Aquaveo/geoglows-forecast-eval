@@ -148,6 +148,31 @@ canvas#map{display:block; width:100%; height:100%; cursor:crosshair}
   width:360px; flex:0 0 auto; background:var(--panel); overflow-y:auto;
   padding:14px 16px;
 }
+/* The panel is closed on load. 360px of "Click a gauge to see what is known
+   about it." was holding a sixth of the window open to say nothing, and the
+   map is the page. The closed state is the markup's -- no class, no JS -- so
+   it cannot be undone by a script that fails to run.
+   Deliberately NOT remembered between loads: closed IS the default, and a
+   remembered open state would quietly reinstate what this removes. */
+.stage:not(.railopen) > .rail,
+.stage:not(.railopen) > .railgrip{display:none}
+/* One control, not an open button and a separate close button. It lives in
+   .mapwrap at right:0, and .mapwrap is the flex item that shrinks when the
+   panel opens -- so the tab tracks the seam the panel comes out of without
+   anyone computing a width, and it can never land on top of panel content. */
+.railtab{
+  position:absolute; right:0; top:50%; transform:translateY(-50%); z-index:2;
+  font:inherit; font-size:11.5px; font-weight:650; letter-spacing:.4px;
+  text-transform:uppercase; writing-mode:vertical-rl; padding:14px 5px;
+  cursor:pointer; color:var(--ink-2); background:var(--panel);
+  border:1px solid var(--rule-2); border-right:0; border-radius:7px 0 0 7px;
+  box-shadow:var(--shadow);
+}
+.railtab.open{
+  writing-mode:horizontal-tb; padding:6px 5px; font-size:14px; letter-spacing:0;
+}
+.railtab:hover{color:var(--ink); background:var(--panel-2)}
+.railtab:focus-visible{outline:2px solid var(--ink-3); outline-offset:2px}
 /* The rail's width is the reader's call, not mine: a licence paragraph wants a
    wide panel and a world map wants a narrow one, and no single number serves
    both. The grip supplies the rule the rail used to draw itself. */
@@ -320,6 +345,8 @@ summary{font-size:12px; color:var(--ink-2); cursor:pointer; padding:4px 0}
     </div>
     <div class="legend" id="legend"></div>
     <div id="tip"></div>
+    <button class="railtab" id="railtab" aria-controls="rail"
+            aria-expanded="false" title="Open the gauge panel">Gauge panel &lsaquo;</button>
   </div>
   <div class="railgrip" id="railgrip" role="separator" aria-orientation="vertical"
        aria-label="Resize the gauge panel" tabindex="0"
@@ -1086,7 +1113,15 @@ function countNull(){
 
 /* -------------------------------------------------------------------- rail */
 async function showGauge(i){
-  picked = i; draw();
+  /* Clicking a gauge is a request for this panel in another form -- filling it
+     is the only thing showGauge does -- so a closed panel opens rather than
+     swallowing the click and fetching into something nobody can see.
+     picked is set first because setRail() redraws on its way out: set it
+     after and the map would draw once without the new selection, then again
+     with it. */
+  picked = i;
+  if ($("stage").classList.contains("railopen")) draw();
+  else setRail(true);
   const rail = $("rail");
   rail.innerHTML = '<p class="empty">loading…</p>';
   let g = {};
@@ -3014,6 +3049,22 @@ function setRailWidth(w, save){
     e.preventDefault(); resize();
   };
 })();
+/* ---- opening and closing the rail ---------------------------------------
+   resize() is not optional here: the canvas is sized from its parent, and the
+   parent's width changes the moment the panel appears, so without it the map
+   keeps drawing at the old width and every click lands in the wrong place. */
+function setRail(open){
+  const tab = $("railtab");
+  $("stage").classList.toggle("railopen", open);
+  tab.classList.toggle("open", open);
+  tab.innerHTML = open ? "&rsaquo;" : "Gauge panel &lsaquo;";
+  tab.title = open ? "Close the gauge panel" : "Open the gauge panel";
+  tab.setAttribute("aria-expanded", String(open));
+  resize();
+}
+$("railtab").onclick = () =>
+  setRail(!$("stage").classList.contains("railopen"));
+
 addEventListener("resize", () => {             // the canvas never followed the window
   if ($("stage").classList.contains("off")) return;
   if ($("rail").getBoundingClientRect().width > railMax()) setRailWidth(railMax(), true);
