@@ -379,7 +379,12 @@ def build_payload() -> bytes:
             "  median(occ_med)     filter (where isfinite(occ_med))     as occ, "
             "  median(amp_med)     filter (where isfinite(amp_med))     as amp, "
             "  median(abstim_mean) filter (where isfinite(abstim_mean)) as tim, "
-            "  median(miss_med - extra_med) "
+            # extra MINUS miss, not the other way round: this page's diverging
+            # layers all read blue-good / red-bad (see the crpss_retro note),
+            # and under-flooding is the bad outcome. Signing it this way puts
+            # the common case on the red side instead of inventing a second
+            # convention for one layer.
+            "  median(extra_med - miss_med) "
             "    filter (where isfinite(miss_med) and isfinite(extra_med)) as dir "
             f"from read_parquet('{SERIES_DIST}') group by gid").df()
         hit = 0
