@@ -1528,21 +1528,128 @@ function sectFixedTime(){
   </div>`;
 }
 
+/* Series Distance (stage 5f): the DURATION axis, which the peak box above
+   structurally cannot reach. That card keeps each member's crest as a point
+   in time and says nothing about what happens after it; this one matches the
+   whole rise and fall limb, so it can say the flood also ended early.
+
+   TWO SAMPLES ON ONE CARD, AND THEY MUST NOT BE MIXED. The headline counts
+   are over every run, because occurrence is defined for every member. The
+   component table is over the runs where the members, the collapsed line AND
+   the retrospective all produce a limb -- otherwise the three columns are
+   each defined on a different subset and comparing them is not like for like.
+   The limb exclusion is stated rather than filtered away because the
+   exclusion IS the occurrence failure: a member with no limb is a member that
+   never produced a flood. */
+function cardSeriesDistance(){
+  const S = OVW.seriesDistance;
+  if (!S) return `<div class="card"><h3>Did the flood last as long?</h3>
+    <p class="cap">No series_distance.parquet in this run &mdash; run
+      <code>s5f_series_distance.py</code>.</p></div>`;
+  const pc = v => v == null ? "—" : (v * 100).toFixed(1) + "%";
+  const x2 = v => v == null ? "—" : (+v).toFixed(2);
+  const d1 = v => v == null ? "—" : (+v).toFixed(1);
+  const max = Math.max(S.gauge_days || 1, S.member_days || 0, S.missed || 0, 1);
+  const rows = [
+    {n: "the gauge",              v: S.gauge_days,  c: "#2a78d6"},
+    {n: "median member",          v: S.member_days, c: "#eb6834"},
+    {n: "days missed",            v: S.missed,      c: "#eb6834", o: 0.45},
+    {n: "flooded, gauge did not", v: S.extra,       c: "#7b88a1"},
+  ];
+  const bars = rows.map(r => {
+    const w = Math.max((r.v || 0) / max * 100, 0.4);
+    return `<span style="color:var(--ink-2)">${r.n}</span>
+      <span style="display:block"><i style="display:block; height:13px;
+        border-radius:3px; width:${w.toFixed(1)}%; background:${r.c};
+        opacity:${r.o || 1}"></i></span>
+      <span style="font-variant-numeric:tabular-nums; color:${
+        r.v ? "var(--ink)" : "var(--ink-3)"}">${d1(r.v)} d</span>`;
+  }).join("");
+
+  return `<div class="card">
+    <h3>Did the flood last as long?</h3>
+    <p class="cap">${(S.runs || 0).toLocaleString()} runs over
+      ${(S.gauges || 0).toLocaleString()} gauges, Ehret &amp; Zehe (2011)
+      computed on each of the 51 members separately. This card takes the
+      <b>duration</b> axis. The peak box above tests when the crest arrived and
+      how high it got; neither question notices a flood that peaked plausibly
+      and then ended two days early.</p>
+
+    <div class="warnbox"><b>The model under-floods; it almost never
+      over-floods.</b> ${pc(S.miss_dom)} of runs are miss-dominated against
+      ${pc(S.extra_dom)} false-flood-dominated. Occurrence on its own cannot
+      show this &mdash; a member three days short and one three days long score
+      identically &mdash; which is why the two exceedance counts are stored
+      beside it. The map layer <i>Under or over-flooding</i> is this number
+      per gauge.</div>
+
+    <h4>Days above the 90th percentile, median over runs</h4>
+    <div style="display:grid; grid-template-columns:150px minmax(0,1fr) 54px;
+      gap:7px 12px; align-items:center; font-size:12px; margin-bottom:4px">
+      ${bars}</div>
+
+    <div class="warnbox"><b>Amplitude and timing are conditioned; occurrence is
+      not.</b> ${pc(S.no_limb)} of all members never rise 4 percentile points
+      inside the flood window, so they have no limb to match and are excluded
+      from the two columns below &mdash;
+      ${(S.gauges_limb || 0).toLocaleString()} of the
+      ${(S.gauges || 0).toLocaleString()} gauges carry them. That exclusion
+      <i>is</i> the occurrence failure, so it is stated rather than filtered
+      quietly away.</div>
+
+    <table><thead><tr>
+      <th>Matched sample, ${(S.n || 0).toLocaleString()} runs</th>
+      <th class="num">Members</th><th class="num">Line</th>
+      <th class="num">Retro</th></tr></thead>
+      <tbody>
+      <tr><td>Occurrence<div class="rowcap">share of the window they disagree
+        about flooding</div></td>
+        <td class="num">${x2(S.m_occ)}</td><td class="num">${x2(S.l_occ)}</td>
+        <td class="num">${x2(S.r_occ)}</td></tr>
+      <tr><td>Amplitude<div class="rowcap">matched-limb size error, percentile
+        points</div></td>
+        <td class="num">${x2(S.m_amp)}</td><td class="num">${x2(S.l_amp)}</td>
+        <td class="num"><b>${x2(S.r_amp)}</b></td></tr>
+      <tr><td>Timing<div class="rowcap">peak offset, days</div></td>
+        <td class="num">${x2(S.m_tim)}</td><td class="num">${x2(S.l_tim)}</td>
+        <td class="num">${x2(S.r_tim)}</td></tr>
+      <tr><td><b>Days missed</b><div class="rowcap">gauge in flood, member
+        not</div></td>
+        <td class="num"><b>${d1(S.missed)}</b></td>
+        <td class="num">—</td><td class="num">—</td></tr>
+      </tbody></table>
+
+    <div class="warnbox"><b>Read the retrospective column, and do not read the
+      line's timing as skill.</b> With essentially perfect rainfall the model
+      ${S.r_amp && S.m_amp ? `cuts the amplitude distance from ${x2(S.m_amp)} to
+      ${x2(S.r_amp)}` : "cuts the amplitude distance"} and reduces occurrence
+      disagreement, but its timing is unchanged. Size error is largely the
+      forecast's; timing error is structural. The collapsed line scores
+      marginally better on timing than the average member for a reason that is
+      not skill: its peak sits near the centre of the 51 member peak times, so
+      it beats the mean member by construction.</div>
+  </div>`;
+}
+
 function sectOnTheEvent(){
   const a = (OVW.peakbox || {}).all || {};
   return `<div class="sect">
     <h2>2 · Scored on the event: when did it arrive?</h2>
-    <p class="lead">One panel, against seven above — and that is the finding,
-      not an omission. The peak box is the only stage in this pipeline that
-      keeps each member's own peak as a point in time and tests <i>when</i>
-      separately from <i>how big</i>.${a.day_in && a.height_in
-        ? ` The two axes disagree sharply: timing is caught
-        ${(100*a.day_in).toFixed(1)}% of the time, height only
-        ${(100*a.height_in).toFixed(1)}%.` : ""}
-      Filling this section out properly means a displacement-aware metric —
-      <b>Series Distance</b> (Ehret &amp; Zehe, 2011), which splits a hydrograph
-      comparison into occurrence, amplitude and timing, or an optimal-transport
-      distance, which does not double-penalise displacement at all.</p>
+    <p class="lead">Two panels, against seven above. Both score the event
+      itself rather than a fixed verification time, and they divide the work.
+      The peak box keeps each member's own peak as a point in time and tests
+      <i>when</i> separately from <i>how big</i>.${a.day_in && a.height_in
+        ? ` Its two axes disagree: height is caught
+        ${(100*a.height_in).toFixed(1)}% of the time against
+        ${(100*a.day_in).toFixed(1)}% for timing &mdash; though that timing
+        figure is nearly free, since the outer box spans about 94% of a median
+        flood window, so read the inner box and D<sub>TIME</sub> in the card
+        below rather than this number alone.` : ""}
+      <b>Series Distance</b> (Ehret &amp; Zehe, 2011) matches the whole rise and
+      fall limb instead, which splits the comparison into occurrence, amplitude
+      and timing and adds the axis the peak box cannot see: how long the flood
+      lasted. Still missing is an optimal-transport distance, which does not
+      double-penalise displacement at all.</p>
   </div>`;
 }
 
@@ -2518,7 +2625,7 @@ async function renderOverview(){
         cardScorecard() + cardByLead() + cardSpread() + cardRpss()
         + cardPeakHeight() + cardReliability() + cardRank() +
       sectOnTheEvent() +
-        cardPeakTiming();
+        cardPeakTiming() + cardSeriesDistance();
   const sl = $("ovwLevel"), sd = $("ovwLead");
   if (sl) sl.onchange = e => { ovwLevel = e.target.value; renderOverview(); };
   if (sd) sd.onchange = e => { ovwLead = e.target.value; renderOverview(); };
