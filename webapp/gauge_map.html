@@ -85,7 +85,39 @@ canvas#map{display:block; width:100%; height:100%; cursor:crosshair}
   border:1px solid var(--rule); border-radius:8px; padding:10px 12px;
   box-shadow:var(--shadow); max-width:330px;
 }
-.legend .lgtitle{font-size:12px; font-weight:650; margin-bottom:6px}
+.legend .lgtitle{font-size:12px; font-weight:650; margin-bottom:6px;
+  display:flex; align-items:center; gap:6px; justify-content:space-between}
+/* GloFAS-style affordance: the recipe is NOT on screen until this is pressed.
+   The legend already carries how to READ the layer; this carries how it was
+   COMPUTED, which is a different question and a much longer answer, and it
+   would swamp a 330px legend if it were always open. */
+.infobtn{flex:none; width:16px; height:16px; border-radius:50%;
+  border:1px solid var(--rule-2); background:var(--panel); color:var(--ink-2);
+  font:inherit; font-size:10.5px; font-weight:700; line-height:1; cursor:pointer;
+  display:inline-flex; align-items:center; justify-content:center; padding:0}
+.infobtn:hover{background:var(--panel-2); color:var(--ink); border-color:var(--ink-3)}
+.infobtn:focus-visible{outline:2px solid var(--cat-1); outline-offset:1px}
+.howback{position:fixed; inset:0; background:rgba(29,29,36,.34);
+  display:flex; align-items:center; justify-content:center; z-index:60; padding:20px}
+.howbox{background:var(--panel); border:1px solid var(--rule); border-radius:10px;
+  box-shadow:var(--shadow); max-width:620px; width:100%; max-height:84vh;
+  overflow:auto; padding:18px 20px 20px}
+.howbox h4{margin:0 0 2px 0; font-size:14px; color:var(--ink)}
+.howbox .howsub{margin:0 0 14px 0; font-size:11px; color:var(--ink-3);
+  text-transform:uppercase; letter-spacing:.04em}
+.howbox dl{margin:0; display:grid; grid-template-columns:auto 1fr; gap:9px 14px}
+.howbox dt{font-size:11px; font-weight:650; color:var(--ink-2); white-space:nowrap;
+  padding-top:1px}
+.howbox dd{margin:0; font-size:12px; color:var(--ink); line-height:1.5}
+.howbox dd code{font-size:11px; color:var(--ink-2); background:var(--panel-2);
+  border-radius:3px; padding:1px 4px}
+.howbox .howread{margin:15px 0 0 0; padding-top:13px; border-top:1px solid var(--rule);
+  font-size:11.5px; color:var(--ink-3); line-height:1.5}
+.howbox .howread b{color:var(--ink-2)}
+.howclose{position:sticky; top:0; float:right; margin:-4px -6px 0 10px;
+  border:0; background:none; font:inherit; font-size:18px; line-height:1;
+  color:var(--ink-3); cursor:pointer; padding:2px 5px}
+.howclose:hover{color:var(--ink)}
 .legend .lgnote{font-size:11px; color:var(--ink-3); margin-top:7px; line-height:1.45}
 .keyrow{display:flex;gap:13px;flex-wrap:wrap;font-size:11px;color:var(--ink-2);
   margin:0 0 5px 0}
@@ -311,6 +343,7 @@ const LAYERS = [
   // one worth seeing. The two discharge categories keep the default order.
   draw:["water_level"],
   nullLabel:"Neither (no series)",
+  how:{src:"The stage-1 inventory's per-gauge counts of discharge and water-level series.", op:"A four-way case: both counts positive is <i>both</i>, one positive is that one, neither is <i>none</i>. No measurement is read — only whether a series of each kind exists.", by:"s9_gauge_map.py"},
   note:"Only a discharge gauge can verify a forecast. A water-level gauge is on the map because it is a real station, not because it can be scored."},
 
  {k:"rights", g:"Gauge", n:"What you may do with the data", kind:"cat",
@@ -323,14 +356,17 @@ const LAYERS = [
   // left to the commonest-first default above it.
   draw:["closed"],
   nullLabel:"Unknown",
+  how:{src:"The provider table's licence text and its <i>shareable</i> verdict, carried verbatim from stage 1.", op:"The page folds the verdict to three: a value starting “Yes” is open, “Conditions” is conditional, either “No” spelling is closed. “Unknown” draws as no value rather than as a guess.", by:"rightsOf() on the page; the licence text itself stays in the gauge panel"},
   note:"Folded from the provider licence text, which is the authority — the rail shows it verbatim. Three colours because a map cannot carry six categories legibly."},
 
  {k:"completeness", g:"Gauge", n:"Record completeness", kind:"seq", pal:SEQ_BLUE,
   lo:0, hi:1, pct:1, dec:2,
+  how:{src:"Distinct days carrying at least one reading, and the gauge's first and last timestamps.", op:"days with data ÷ (span in days + 1). It asks what share of the gauge's own lifetime carries a reading, so a short complete record scores higher than a long patchy one.", by:"s9_gauge_map.py"},
   note:"Share of the days between a gauge's first and last reading that actually carry one. Dark is a complete record; pale is a record full of holes."},
 
  {k:"span_years", g:"Gauge", n:"Length of record", kind:"seq", pal:SEQ_BLUE,
   lo:0, hi:80, dec:0, unit:" yr",
+  how:{src:"The first and last reading timestamps.", op:"(last − first) ÷ 86 400 ÷ 365.25. This is the distance between the two ends and says nothing about what sits between them — read it beside completeness.", by:"s9_gauge_map.py"},
   note:"First reading to last, in years — not how much of it is present. Read it beside completeness."},
 
  {k:"yrs_since_last", g:"Gauge", n:"How recent the last reading is", kind:"seq",
@@ -338,6 +374,7 @@ const LAYERS = [
   // Most recent on top. The default puts the dark end last, which here would
   // bury every live gauge under the dead ones sharing its pixel.
   topEnd:"low",
+  how:{src:"The gauge's last reading date.", op:"Whole days from that date to the day the map table was built, divided by 365.25. It ages against the build date, not against today, so it is only as fresh as the last pipeline run.", by:"s9_gauge_map.py, divided on the page by recencyOf()"},
   note:"Years since the gauge last reported. Dark red is a long-dead station; pale is reporting now, and a gauge still reporting draws on top of one that stopped. A gauge that stopped before 2024-07-01 can never verify a forecast."},
 
  {k:"covers_archive", g:"Gauge", n:"Reaches the forecast archive", kind:"cat",
@@ -345,6 +382,7 @@ const LAYERS = [
   cats:[{v:"yes",c:CAT[0],l:"Still reporting into the archive window"},
         {v:"no",c:CAT[1],l:"Record ends before it"}],
   nullLabel:"No dates",
+  how:{src:"The gauge's last reading timestamp.", op:"One test: is it at or after the archive start, 2024-07-01. A pure reachability check — it says nothing about how complete the overlap is, only that some of it exists.", by:"s9_gauge_map.py, rendered yes/no by coversOf()"},
   note:"The forecast archive starts 2024-07-01. This is the ceiling on what could ever be verified — far more gauges than have actually been scored."},
 
  /* The one layer that explains the map's empty space.
@@ -369,6 +407,7 @@ const LAYERS = [
         {v:"window", c:"#a8339a",l:"Record misses the forecast window (34,502)"},
         {v:"open",   c:"#179a6c",l:"Nothing disqualifies it (1,790)"}],
   nullLabel:"Scored (22,856)",
+  how:{src:"The scored set, plus n_discharge, river_status, covers_archive and days_with_data.", op:"The FIRST bar a gauge fails, tested in a fixed order: no discharge series → no river reach → record misses the window (which also catches under 365 days with data) → nothing disqualifies it. A gauge that fails two bars is only ever counted against the first.", by:"whyUnscoredOf() on the page — deliberately, because the ORDER is an editorial choice and belongs beside the legend that explains it"},
   note:"Every gauge on the map, coloured by the first bar it fails. Grey is scored. Green is the recoverable set \u2014 a discharge gauge, on a reach, still reporting into the archive window, that the pipeline nonetheless did not score; 1,790 of 94,409, so the empty map is a gauge-network fact, not a backlog."},
 
  {k:"river_status", g:"Gauge", n:"Assignment to a river reach", kind:"cat",
@@ -376,20 +415,24 @@ const LAYERS = [
         {v:"review",c:CAT[1],l:"Needs review"},
         {v:"unassigned",c:CAT[2],l:"Unassigned"}],
   nullLabel:"Duplicate of another gauge",
+  how:{src:"The reach-assignment table from stage 2.", op:"Carried through as stored, with no folding. Duplicate assignments draw hollow and are filtered out by default.", by:"s2_index.py, carried by s9_gauge_map.py"},
   note:"Only an assigned gauge has a model reach to compare against. Duplicates are drawn hollow and are filtered out by default."},
 
  {k:"grade", g:"Gauge", n:"Quality of the reach match", kind:"cat", derive:"grade",
   cats:[{v:"high",c:CAT[0],l:"High"},{v:"medium",c:CAT[1],l:"Medium"},
         {v:"other",c:CAT[2],l:"Weaker evidence"}],
   nullLabel:"No match",
+  how:{src:"The assignment confidence recorded alongside river_status.", op:"Folded to high / medium / other; <i>none</i> and <i>no_coordinates</i> become no value. Carried, never used as a filter.", by:"gradeOf() on the page"},
   note:"How confidently the gauge was tied to a reach. Carried, never used as a filter: measured KGE beta inverts against grade, so a floor would cut the wrong gauges."},
 
  {k:"fit_nyears", g:"Gauge", n:"Annual maxima behind the flood fit", kind:"seq",
   pal:SEQ_BLUE, lo:0, hi:60, dec:0, unit:" yr",
+  how:{src:"The gauge's annual maxima series.", op:"A count of the years that actually entered the Gumbel fit setting this gauge's return periods. It is not the record length: a long record with gaps contributes only its complete years.", by:"stage 1's gauge fit, joined by s9_gauge_map.py"},
   note:"Years of annual maxima in the Gumbel fit that sets this gauge's return periods. Under 20 the gauge is Tier B and its RP50 and RP100 are extrapolation."},
 
  {k:"n_events_found", g:"Gauge", n:"Floods on record since 2024-07-01", kind:"seq",
   pal:SEQ_BLUE, lo:0, hi:8, dec:0,
+  how:{src:"The gauge's own discharge record and its fitted RP2 level.", op:"A count of excursions above RP2 inside the archive window — what the gauge says happened, before any question of whether the pipeline scored it. Compare it with <i>Floods actually scored</i> to see the gap.", by:"s9_gauge_map.py, from the stage-1 inventory"},
   note:"Excursions above the gauge's own 2-year level inside the archive window — what the gauge says happened, before any question of the forecast."},
 
  /* ---- the forecast. Only 10,611 gauges carry any of this.
@@ -413,6 +456,7 @@ const LAYERS = [
  {k:"skill_horizon", g:"Forecast", n:"Skill horizon (GloFAS-style)", kind:"seq",
   pal:SEQ_BLUE, axis:"thr", lo:0, hi:14, dec:0, unit:" d", scored:1,
   derive:"skillHorizon",
+  how:{src:"This gauge's crpss_by_lead array — the median CRPSS across its events at each lead day.", op:"Scan the leads in order and keep the LAST one whose CRPSS exceeds the threshold slider. A gauge that drops below the threshold and recovers further out keeps the later lead, so this is the longest clearing lead, not the lead before the first failure.", per:"Already one value per gauge; the median across events happened upstream, in the by-lead array.", by:"skillHorizonOf() on the page, so the threshold can move without a re-score"},
   note:"The longest lead day at which CRPSS still clears the threshold — the same construction GloFAS puts on its map. Dark is a forecast that stays useful further out. A gauge that never clears it draws as a hollow ring, which is not the same as no skill: CRPSS has to fall below ZERO for that."},
 
  /* The flood-window twin of grid_crpss_retro. Until this existed the Forecast
@@ -424,7 +468,8 @@ const LAYERS = [
     Scalar rather than by-lead on purpose; the lead slice lives in the gauge
     panel, where it does not cost a row in the layer picker. */
  {k:"crpss_retro", g:"Forecast", n:"CRPSS vs the retrospective", kind:"div",
-  lo:-1, hi:1, mid:0, dec:2, scored:1, recommended:1,
+  lo:-1, hi:1, mid:0, dec:2, scored:1,
+  how:{src:"Per event and lead inside the flood windows: the ensemble's summed CRPS, and the retrospective run's summed absolute error over the same days.", op:"1 − Σ CRPS ÷ Σ |retrospective − gauge|. A one-member forecast's CRPS is exactly its absolute error, which is the only reason a single deterministic run can stand in the denominator of a CRPS skill score.", per:"The two sums are pooled over every event and lead first, then divided once — not an average of per-event skill scores.", by:"s5g_crpss_retro_events.py, joined at serve time"},
   note:"Continuous ranked probability skill inside the flood windows, against the same model driven by reanalysis instead of against the gauge's climatology — so the reach's standing model error is held constant and only what the weather forecast added is scored. Blue beats the reanalysis run, red loses to it. Pooled this is +0.11 where the climatology reference gives −0.21, which is how much of that loss is the model rather than the forecast. The ensemble may hedge where a one-member reference may not, so the like-for-like figure — the ensemble MEAN's absolute error against the retrospective's, +0.04 pooled — is in the gauge panel beside it."},
 
  /* The absolute twin of the "Peak timing" row in the gauge panel, and the
@@ -437,6 +482,7 @@ const LAYERS = [
     signed median is the signature of scatter rather than bias. */
  {k:"mapte_h", g:"Forecast", n:"MAPTE, per-run peak time error", kind:"seq",
   pal:SEQ_WARM, lo:0, hi:120, dec:0, unit:" h", scored:1,
+  how:{src:"Per run, peakTimingHours — itself already a median across that run's 51 members.", op:"The absolute value is taken PER RUN, before any aggregation. That ordering is the whole metric: the signed median over the same runs reads 0 h because early cancels late, which measures bias where this measures error.", per:"Mean over this gauge's runs. Null wherever the peak sat on a run's own first or last finite sample, which is a fact about the window rather than a model failure.", by:"s9_gauge_map.py"},
   note:"Mean over this gauge's runs of the absolute peak time error, the absolute taken per run BEFORE averaging \u2014 that ordering is the whole metric. Dark is worse. The median gauge is 60 h out where the SIGNED median on the same runs reads 0 h: early and late cancel almost exactly, so the signed number measures bias and this one measures error. Two cautions. Each run's value is already the MEDIAN across its 51 members, so member timing scatter cancels before the absolute is taken and this is a floor, not the per-member error. And it is a different instrument from the peak box's own MAPTE in the panel below, which works from the box distance in days and reads lower \u2014 quote one or the other, not both as agreement. The median gauge has only 7 runs behind this, and it is null wherever the peak sat on a run's own first or last sample."},
 
  /* Series Distance (stage 5f), the only metric here that scores occurrence,
@@ -445,51 +491,63 @@ const LAYERS = [
     limb exists -- collapsing that difference would hide the occurrence
     failure inside an amplitude average. */
  {k:"sd_dir", g:"Forecast", n:"Under or over-flooding", kind:"div",
-  lo:-6, hi:6, mid:0, dec:1, unit:" d", scored:1, recommended:1,
-  note:"Days the gauge was in flood and the member was not, minus days the member flooded when the gauge did not. Red is under-flooding, blue over-flooding. Occurrence alone cannot tell these apart \u2014 a member three days short and one three days long score identically \u2014 which is why the two exceedance counts are stored separately. The map is almost entirely red: 81.2% of runs are miss-dominated against 5.7% false-flood-dominated, median +3 days. The scale is symmetric so that asymmetry stays visible rather than being rescaled away. Each run's value is already a median over its 51 members, so a gauge value is a median of medians."},
+  lo:-9, hi:9, mid:0, dec:1, unit:" d", scored:1,
+  how:{src:"Each member's window series and the gauge's, both mapped onto percentiles of their own record.", op:"Per member, count the days it exceeded its own 90th percentile while the gauge did not (extra), and the days the gauge did while it did not (missed), then take extra − missed. The two counts are kept apart because occurrence alone scores a member three days short and one three days long identically.", per:"Median across the 51 members, then median across the gauge's runs — a median of medians.", by:"s5f_series_distance.py, joined at serve time"},
+  note:"Net days of over-flooding: days the member flooded when the gauge did not, MINUS days the gauge was in flood and the member was not. Negative is under-flooding and paints red, positive is over-flooding and paints blue \u2014 the same blue-good, red-bad reading as the other diverging layers here. Occurrence alone cannot tell these apart \u2014 a member three days short and one three days long score identically \u2014 which is why the two exceedance counts are stored separately. The map is almost entirely red: 81.2% of runs are miss-dominated against 5.7% false-flood-dominated, median \u22123 days. The scale is symmetric so that asymmetry stays visible rather than being rescaled away. Each run's value is already a median over its 51 members, so a gauge value is a median of medians."},
 
  {k:"sd_occ", g:"Forecast", n:"Occurrence disagreement", kind:"seq",
   pal:SEQ_WARM, lo:0, hi:1, pct:1, dec:2, scored:1,
+  how:{src:"The same two percentile series.", op:"Per member, the share of window days where the member and the gauge disagree about whether a flood is under way — each judged against the 90th percentile of its OWN record, so no model bias is charged to the comparison.", per:"Median across the 51 members, then median across runs.", by:"s5f_series_distance.py, joined at serve time"},
   note:"Share of the flood window where this gauge's forecasts and the gauge disagree about whether a flood is under way, each judged against the 90th percentile of its OWN record. Dark is worse; median gauge 0.60. It is a thresholded HEIGHT measure, not a timing one \u2014 correlation with absolute timing is +0.006 and with amplitude +0.522 \u2014 so read it beside the under/over-flooding layer, not beside the peak offset. Defined on every scored gauge, unlike the two layers below."},
 
  {k:"sd_amp", g:"Forecast", n:"Amplitude, matched limbs", kind:"seq",
   pal:SEQ_WARM, lo:0, hi:80, dec:1, scored:1,
+  how:{src:"The matched rise and fall limbs of each member and of the gauge, in percentile space.", op:"Each series finds its own crest and its own low point either side of it; both limbs are then sampled at the same eleven FRACTIONS of their own length, so points pair by position on the limb rather than by date. The score is the mean absolute difference between matched points.", per:"Median across members, then across runs. Null wherever a member never rose 4 percentile points inside the window — 51.9% of members have no limb at all, so this layer is conditioned on the floods the model produced.", by:"s5f_series_distance.py, joined at serve time"},
   note:"Mean absolute difference between MATCHED points on the matched rise and fall limbs, in percentile points \u2014 a size error with timing taken out, because both limbs are sampled at the same eleven fractions of their own length rather than paired by date. Dark is worse; median gauge 20.2. Null wherever no member rose 4 percentile points inside the window: 51.9% of all members have no limb, leaving 8,268 of the 10,479 gauges with a value here. That exclusion IS the occurrence failure, so this layer is conditioned on the floods the model produced at all. Percentile space compresses the tail hard \u2014 a fivefold discharge miss at the crest can score three points \u2014 so it measures relative rarity, not magnitude."},
 
  {k:"sd_tim", g:"Forecast", n:"Peak offset, matched limbs", kind:"seq",
   pal:SEQ_BLUE, lo:0, hi:4, dec:2, unit:" d", scored:1,
+  how:{src:"The crest positions of the same matched limbs.", op:"Per member, the number of whole days between its crest and the gauge's. It is integer days because the comparison runs on a daily grid, and it cannot see a peak outside the window.", per:"Mean across the members that have a limb, then median across runs.", by:"s5f_series_distance.py, joined at serve time"},
   note:"Mean absolute offset between the member's crest and the gauge's, in whole days; median gauge 1.10 d. Three limits, all of them real. It is integer days because the comparison runs on a daily grid, so it reads narrower than the peak box's 4.75-day member spread measured on the native three-hourly grid. It is censored by the window, since argmax cannot look outside it. And it is defined only where a limb exists, the same 8,268 gauges as amplitude. Use the peak box for any load-bearing timing claim; this one is corroboration."},
 
  {k:"rpss_by_lead", g:"Forecast", n:"RPSS by lead day", kind:"div", axis:"lead",
   lo:-1, hi:1, mid:0, dec:2, scored:1,
+  how:{src:"Per event and lead, the ranked probability score over the return-period categories and its climatological reference.", op:"1 − RPS ÷ RPS_ref, computed per event. Ordered categories mean a near miss is charged less than a far one.", per:"Median across this gauge's events at the lead day selected above. Null wherever the reference was too thin to form.", by:"s9_gauge_map.py"},
   note:"Ranked probability skill over the return-period categories, against climatology. Null wherever the reference was too thin to form."},
 
  {k:"any_crossed_by_level", g:"Forecast", n:"Any member crossed the level", kind:"seq",
   pal:SEQ_BLUE, axis:"level", lo:0, hi:1, pct:1, dec:2, scored:1,
+  how:{src:"Per event, whether ANY of the 51 members crossed this level at any lead.", op:"A 0 or 1 per event — the loosest warning definition available, since one member out of 51 is enough.", per:"Mean across events, giving the share of this gauge's floods that drew a crossing from at least one member.", by:"s9_gauge_map.py"},
   note:"Share of this gauge's floods where AT LEAST ONE of the 51 members crossed the level at some lead. The loosest possible definition of a warning — about three times the rate a majority of members ever reach."},
 
  {k:"member_share_by_level", g:"Forecast", n:"Share of members that ever crossed", kind:"seq",
   pal:SEQ_BLUE, axis:"level", lo:0, hi:0.6, pct:1, dec:2, scored:1,
+  how:{src:"Per event, the fraction of the 51 members whose OWN series crossed the level, each on its own timing.", op:"Members are counted before any collapse to a single line, so timing spread between members is preserved rather than averaged away.", per:"Mean across this gauge's events.", by:"s9_gauge_map.py"},
   note:"Of 51 members, the share whose OWN series crossed this level at some point — each member on its own timing, not collapsed onto one line first. Read it against the two layers either side of it: at RP2 this averages 24% where 'any member' says 89% and the pointwise median says 15%. In 6.1% of runs more than half the members crossed while the median never did, which is timing spread and nothing else."},
 
  {k:"warn_lead_by_level", g:"Forecast", n:"Warning time, majority of members", kind:"seq",
   pal:SEQ_BLUE, axis:"level", lo:0, hi:14, dec:1, unit:" d", scored:1, ladder:1,
+  how:{src:"Per event, the lead day at which a MAJORITY of members first crossed the level.", op:"A first-crossing lead, in days, per event.", per:"Median across events; null where a majority never crossed. The value can only land on a ladder rung that was actually fetched, so it is partly a property of the fetch plan.", by:"s9_gauge_map.py"},
   note:"Lead in days at which a MAJORITY of members first crossed, median over this gauge's floods. Null where a majority never crossed. The value lands on a ladder rung, so it is as much a property of which runs were fetched as of the model."},
 
  {k:"peak_share_by_level", g:"Forecast", n:"Share of members above the level", kind:"seq",
   pal:SEQ_BLUE, axis:"level", lo:0, hi:1, pct:1, dec:2, scored:1,
+  how:{src:"Per event, the forecast's own peak and the 51 member values there.", op:"The fraction of members standing above the level at that peak — a continuous version of the yes/no warning question.", per:"Mean across this gauge's events.", by:"s9_gauge_map.py"},
   note:"At the forecast's own peak, what fraction of the 51 members stood above this return period. A continuous version of the warning question."},
 
  {k:"pod", g:"Forecast", n:"POD (probability of detection)", kind:"seq", pal:SEQ_BLUE,
   lo:0, hi:1, dec:2, scored:1, axis:"level",
+  how:{src:"A contingency matrix of forecast against observed return-period category, pooled over the event's forecast–observation pairs.", op:"The matrix is collapsed to yes/no at each category — everything at or above it counts as an event — then hits ÷ (hits + misses).", per:"Median across this gauge's category rows.", by:"vendor/evax-lib csiByLead.ts, rolled up by s9_gauge_map.py"},
   note:"Floods the model flagged, as a share of floods that happened. Scored against the gauge's own observed fit."},
 
  {k:"far", g:"Forecast", n:"FAR (false alarm ratio)", kind:"seq", pal:SEQ_WARM,
   lo:0, hi:1, dec:2, scored:1, axis:"level",
+  how:{src:"The same pooled contingency matrix.", op:"Collapsed the same way, then false alarms ÷ (hits + false alarms). Of the days the model flagged, the share where nothing happened.", per:"Median across this gauge's category rows.", by:"vendor/evax-lib csiByLead.ts, rolled up by s9_gauge_map.py"},
   note:"Of the days the model flagged, the share where nothing happened. Dark is bad here, as it is on MAPTE and the two rank layers — on most layers a darker mark is a better gauge, so check the legend before reading a map."},
 
  {k:"csi", g:"Forecast", n:"CSI (critical success index)", kind:"seq", pal:SEQ_BLUE,
   lo:0, hi:0.6, dec:2, scored:1, axis:"level",
+  how:{src:"The same pooled contingency matrix.", op:"hits ÷ (hits + false alarms + misses). Correct negatives never enter, which makes it immune to padding a window with quiet days — and also makes it depend on how often the event happens.", per:"Median across category rows, so it mixes prevalences. Comparable between gauges only at the same return period.", by:"vendor/evax-lib csi.ts, rolled up by s9_gauge_map.py"},
   note:"Hits ÷ (hits + misses + false alarms). CSI depends on how often the event happens, so values are comparable only between gauges at the same return period."},
 
  /* ---- the comprehensive run: every day, not just flood windows -------- *
@@ -502,7 +560,8 @@ const LAYERS = [
   * coming.
   */
  {k:"grid_crpss", g:"All days", n:"CRPSS, every day", kind:"div",
-  lo:-1, hi:1, mid:0, dec:2, scored:1, recommended:1,
+  lo:-1, hi:1, mid:0, dec:2, scored:1,
+  how:{src:"Per gauge and lead, the summed CRPS over every scored day and the summed CRPS of the gauge's own seasonal climatology.", op:"1 − Σ CRPS ÷ Σ CRPS_ref.", per:"The sums are pooled across leads first and divided once, so a lead with more days weighs more. This is not a mean of per-lead skill scores.", by:"s5c_score_grid.py accumulates the sums; s9_gauge_map.py pools them"},
   note:"Continuous ranked probability skill against the gauge's own seasonal climatology, over every day it reported — not only its floods. Blue beats climatology, red loses to it. The median gauge sits near −0.5, so most rivers lose to their own seasonal normal on an ordinary day."},
 
  /* The same CRPS, divided by a different reference -- and the reference is
@@ -521,31 +580,38 @@ const LAYERS = [
   * its centre did.
   */
  {k:"grid_crpss_retro", g:"All days", n:"CRPSS vs the retrospective", kind:"div",
-  lo:-1, hi:1, mid:0, dec:2, scored:1, recommended:1,
+  lo:-1, hi:1, mid:0, dec:2, scored:1,
+  how:{src:"The ensemble's summed CRPS restricted to the days the retrospective run covers, against that run's summed absolute error over the same days.", op:"1 − Σ CRPS ÷ Σ |retrospective − gauge|. The numerator is a separate stored column precisely because it must span the retrospective's days and no others.", per:"Sums pooled per gauge, then one division.", by:"s5e_crpss_retro.py, joined at serve time"},
   note:"Continuous ranked probability skill against the same model driven by reanalysis instead of against the gauge's climatology \u2014 so the reach's standing model error is held constant and only what the weather forecast added is scored. Blue beats the reanalysis run, red loses to it. Pooled this is +0.08 where the climatology version is \u22121.07, which is the measure of how much of that loss is the model rather than the forecast."},
 
  {k:"grid_rpss", g:"All days", n:"RPSS, every day", kind:"div",
   lo:-1, hi:1, mid:0, dec:2, scored:1,
+  how:{src:"Per gauge and lead, the summed ranked probability score over the return-period categories and its climatological reference.", op:"1 − Σ RPS ÷ Σ RPS_ref. Ordered categories charge a near miss less than a far one, which is why this can be positive where CRPSS is negative.", per:"Sums pooled across leads, then one division.", by:"s5c_score_grid.py accumulates; s9_gauge_map.py pools"},
   note:"The same question over ordered return-period categories — below RP2, RP2–5, RP5–10, above RP10 — which charges a near miss less than a far one. The median gauge is POSITIVE here while CRPSS is negative: the forecast gets the category roughly right while getting the value wrong."},
 
  {k:"grid_spread_ratio", g:"All days", n:"Spread ÷ error", kind:"div",
   lo:0, hi:2, mid:0.99, dec:2, scored:1,
+  how:{src:"Per gauge and lead, the summed ensemble variance and the summed squared error of the ensemble mean.", op:"√(Σ var ÷ Σ n) ÷ √(Σ err² ÷ Σ n). Spread is the square root of MEAN variance, not the mean of standard deviations.", per:"Pooled across leads. The neutral point is 0.990, not 1: with 51 members the error of the mean carries an extra 1/m of variance that the spread does not.", by:"s5c_score_grid.py accumulates; s9_gauge_map.py pools"},
   note:"Ensemble spread divided by the error of the ensemble mean. The neutral point is 0.99, not 1: with 51 members a perfectly dispersed ensemble targets √(m/(m+1)) = 0.990, because the error of the mean carries an extra 1/m of variance the spread does not (Fortin et al. 2014). Below it is over-confident, above it too wide. Spread is the square root of mean variance, which is what this uses."},
 
  {k:"grid_bss_rp2", g:"All days", n:"Brier skill at RP2", kind:"div",
   lo:-1, hi:1, mid:0, dec:2, scored:1,
+  how:{src:"The summed Brier score at RP2 and the summed observed exceedances over the same days.", op:"The gauge's own base rate p = Σ obs ÷ Σ n, then 1 − BS ÷ (p (1 − p)). The gauge's own climatology is the only reference a yes/no forecast has.", per:"Pooled across leads; null where the gauge never exceeded RP2, or always did. Scored on every day, so p is under 1% — on flood windows alone it would be near 50% and this would be a different question.", by:"s5c_score_grid.py accumulates; s9_gauge_map.py pools"},
   note:"Brier score against this gauge's own base rate — the only climatological reference a yes/no forecast has. Scored on every day, so the base rate is under 1%; on flood windows alone it would be near 50% and this would be a different question."},
 
  {k:"grid_rank_above", g:"All days", n:"Observation above every member", kind:"seq",
   pal:SEQ_WARM, lo:0, hi:0.6, pct:1, dec:2, scored:1,
+  how:{src:"The 52-bin rank histogram, summed over every scored day.", op:"Top bin ÷ total — the share of days the observation landed above all 51 members. A calibrated ensemble gives 1/52 = 1.9%.", per:"Bins summed across leads before the division.", by:"s5c_score_grid.py accumulates; s9_gauge_map.py pools"},
   note:"Share of days the observation exceeded all 51 members. A calibrated ensemble gives 1/52 = 1.9%. Read it with the layer below: together they say which way the ensemble misses, and the answer changes with the flow regime."},
 
  {k:"grid_rank_below", g:"All days", n:"Observation below every member", kind:"seq",
   pal:SEQ_WARM, lo:0, hi:0.6, pct:1, dec:2, scored:1,
+  how:{src:"The same 52-bin rank histogram.", op:"Bottom bin ÷ total — the share of days the observation fell below every member, the model running high.", per:"Bins summed across leads before the division. Read it with the layer above: together they say which way the ensemble misses.", by:"s5c_score_grid.py accumulates; s9_gauge_map.py pools"},
   note:"Share of days the observation fell below all 51 members — the model running high. On flood windows the opposite dominates, so the sign of the bias depends on the regime and neither sample sees both."},
 
  {k:"grid_pairs", g:"All days", n:"Days scored", kind:"seq", pal:SEQ_BLUE,
   lo:0, hi:3000, dec:0, scored:1,
+  how:{src:"The per-day scoring run over every day the gauge reported.", op:"A count of forecast–observation pairs.", per:"Summed across leads. Every All-days score above rests on it; where it is small, the gauge is an anecdote.", by:"s5c_score_grid.py"},
   note:"How many forecast–observation pairs this gauge contributes. Every skill score above rests on it; where it is small, the gauge is an anecdote."},
 
  /* NOT `scored` -- n_events and n_runs are gauge facts carried on every row of
@@ -554,16 +620,26 @@ const LAYERS = [
   * paints empty. */
  {k:"n_events", g:"Forecast", n:"Floods actually scored", kind:"seq", pal:SEQ_BLUE,
   lo:0, hi:8, dec:0,
+  how:{src:"The scored event rows for this gauge.", op:"A count.", per:"It is the sample size behind every Forecast layer above; the median gauge has 2.", by:"s9_gauge_map.py"},
   note:"How many of this gauge's floods this run scored. The median is 2 — read every forecast layer above with this one in mind."},
 
  {k:"n_runs", g:"Forecast", n:"Forecast runs behind the score", kind:"seq", pal:SEQ_BLUE,
   lo:0, hi:60, dec:0,
+  how:{src:"The per-run rows for this gauge.", op:"A count — events multiplied by the ladder rungs that were fetched for them.", per:"More runs is a better-determined gauge, not a better model.", by:"s9_gauge_map.py"},
   note:"Events × ladder rungs. More runs is a better-determined gauge, not a better model."},
 ];
 
 /* ---------------------------------------------------------------- app state */
 let D = null;                      // the payload
-let layer = LAYERS.find(l => l.recommended) || LAYERS[0];
+/* The layer the page opens on, named outright. It used to be whichever layer
+   happened to be flagged `recommended` FIRST, which meant the landing view was
+   a consequence of array order: adding a flagged layer higher up the list moved
+   it without anyone deciding to. LAYERS[0] is a gauge fact, so there is no safe
+   bare fallback either -- if this key ever stops matching, the page should open
+   on the first scored layer rather than on "What the gauge measures". */
+const HOME_LAYER = "crpss_retro";
+let layer = LAYERS.find(l => l.k === HOME_LAYER)
+         || LAYERS.find(l => l.scored) || LAYERS[0];
 let lead = 3, levelIdx = 0, skillThr = 0;
 let view = {x:0, y:0, s:1};        // pan in degrees, s = zoom
 let filt = {assigned:true, scored:false, grid:false, discharge:false, minev:0};
@@ -571,6 +647,10 @@ let picked = null, scoredOf = null;
 
 const $ = id => document.getElementById(id);
 const cv = $("map"), ctx = cv.getContext("2d");
+/* Layer names are our own literals today, but the info button puts one inside
+   an attribute, and a name with a quote in it would break out of it. */
+const esc = t => String(t).replace(/[&<>"']/g, c =>
+  ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt = (v, d=2, u="") =>
   (v === null || v === undefined || Number.isNaN(v)) ? "—"
     : (typeof v === "number" ? v.toFixed(d) : String(v)) + u;
@@ -899,9 +979,64 @@ function renderLegend(){
   if (L.ladder && D.meta.ladder)
     note += ` Rungs fetched: ${D.meta.ladder.join(", ")} days.`;
 
-  el.innerHTML = `<div class="lgtitle">${title}</div>${body}
+  /* The recipe button is only drawn where a recipe exists, so a layer added
+     without a `how` degrades to the old legend rather than to a dead control. */
+  const infoBtn = L.how
+    ? `<button class="infobtn" id="lgInfo" type="button" aria-haspopup="dialog"
+         title="How this layer is computed"
+         aria-label="How ${esc(L.n)} is computed">i</button>` : "";
+  el.innerHTML = `<div class="lgtitle"><span>${title}</span>${infoBtn}</div>${body}
     <div class="lgnote">${note}</div>`;
+  if (L.how) $("lgInfo").onclick = () => showHow(L);
 }
+/* ------------------------------------------------- how a layer is computed */
+/* Kept behind the info button, never drawn with the legend. Four rows at most,
+   and they answer the question in the order a reader actually asks it: what
+   went in, what was done to it, how 51 members and N runs became the one
+   number under the cursor, and which file to open to check any of it. The
+   `per` row is skipped on gauge facts, where nothing is collapsed at all. */
+let howPrev = null;
+function showHow(L){
+  closeHow();
+  howPrev = document.activeElement;
+  const h = L.how;
+  const row = (k, v) => v ? `<dt>${k}</dt><dd>${v}</dd>` : "";
+  const back = document.createElement("div");
+  back.className = "howback";
+  back.id = "howback";
+  back.setAttribute("role", "dialog");
+  back.setAttribute("aria-modal", "true");
+  back.setAttribute("aria-label", `How ${esc(L.n)} is computed`);
+  back.innerHTML = `<div class="howbox">
+    <button class="howclose" id="howClose" type="button"
+            aria-label="Close">&times;</button>
+    <h4>${esc(L.n)}</h4>
+    <p class="howsub">How this layer is computed &middot; ${esc(L.g)}</p>
+    <dl>
+      ${row("Input", h.src)}
+      ${row("The operation", h.op)}
+      ${row("To one value<br>per gauge", h.per)}
+      ${row("Computed in", `<code>${esc(h.by)}</code>`)}
+    </dl>
+    <p class="howread"><b>Reading it:</b> ${L.note}</p>
+  </div>`;
+  // A click on the backdrop closes; a click inside must not bubble out to it.
+  back.onclick = e => { if (e.target === back) closeHow(); };
+  document.body.appendChild(back);
+  $("howClose").onclick = closeHow;
+  $("howClose").focus();
+  document.addEventListener("keydown", howKey);
+}
+function howKey(e){ if (e.key === "Escape") closeHow(); }
+function closeHow(){
+  const b = $("howback");
+  if (!b) return;
+  document.removeEventListener("keydown", howKey);
+  b.remove();
+  if (howPrev && document.contains(howPrev)) howPrev.focus();
+  howPrev = null;
+}
+
 function countCats(){
   const out = {__null:0};
   for (let i = 0; i < D.n; i++){
@@ -2538,7 +2673,7 @@ function fillLayers(){
   const g = $("group").value;
   const mine = LAYERS.filter(l => l.g === g);
   $("layer").innerHTML = mine.map(l =>
-    `<option value="${l.k}">${l.n}${l.recommended ? " ★" : ""}</option>`).join("");
+    `<option value="${l.k}">${l.n}</option>`).join("");
   if (!mine.find(l => l.k === layer.k)) layer = mine[0];
   $("layer").value = layer.k;
   onLayer();
