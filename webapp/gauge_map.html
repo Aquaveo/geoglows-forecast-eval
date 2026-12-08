@@ -179,6 +179,27 @@ body.resizing{ cursor:col-resize; user-select:none }
 .summary{flex:1; overflow-y:auto; padding:18px 22px; display:none}
 .summary.on{display:block}
 .stage.off{display:none}
+/* The Summary tab carries its OWN metric, lead and return-period selectors and
+   never reads the map's, so every layer control on this bar is dead there.
+   The filters were the one reason to keep the bar -- they do reach the summary
+   -- so they are moved into the card they affect instead of floating above
+   nine cards they cannot touch (see renderSummary). That leaves nothing here
+   Summary can use, so the whole bar goes.
+   #filterset exists only to make that one move possible: display:contents in
+   the bar means wrapping the two filter groups changes nothing about how they
+   lay out here, while giving the move a single node to carry. */
+.bar.summaryview{display:none}
+.bar #filterset{display:contents}
+.sumfilters{
+  display:flex; gap:18px; flex-wrap:wrap; align-items:flex-end;
+  margin:14px 0 4px; padding-top:13px; border-top:1px solid var(--rule);
+}
+.sumfilters #filterset{
+  display:flex; gap:18px; flex-wrap:wrap; align-items:flex-end;
+}
+/* The slot is in the template unconditionally, so on the one path where the
+   filter set is not there to move it must not leave a bordered empty strip. */
+.sumfilters:empty{display:none}
 .card{
   background:var(--panel); border:1px solid var(--rule); border-radius:10px;
   padding:16px 18px; margin-bottom:16px; box-shadow:var(--shadow);
@@ -236,7 +257,7 @@ summary{font-size:12px; color:var(--ink-2); cursor:pointer; padding:4px 0}
   </div>
 </div>
 
-<div class="bar">
+<div class="bar" id="bar">
   <div class="ctl">
     <label for="group">Layer group</label>
     <select id="group"></select>
@@ -264,21 +285,27 @@ summary{font-size:12px; color:var(--ink-2); cursor:pointer; padding:4px 0}
       <option value="0.5">CRPSS &gt; 0.5 — GloFAS's cut</option>
     </select>
   </div>
-  <div class="ctl">
-    <label>Show</label>
-    <div class="chips">
-      <button class="chip" id="fAssigned" aria-pressed="true">Assigned only</button>
-      <button class="chip" id="fScored" aria-pressed="false">Has a flood</button>
-      <button class="chip" id="fGrid" aria-pressed="false">Scored every day</button>
-      <button class="chip" id="fDiscg" aria-pressed="false">Has discharge</button>
-      <button class="chip" id="reset">Reset</button>
+  <!-- One node, two homes. The Map tab shows it here; the Summary tab moves
+       this very element into the card it filters. Moved, never duplicated:
+       duplicating would mean two sets of ids, two sets of handlers and two
+       chances for the tabs to disagree about what `filt` says. -->
+  <div id="filterset">
+    <div class="ctl">
+      <label>Show</label>
+      <div class="chips">
+        <button class="chip" id="fAssigned" aria-pressed="true">Assigned only</button>
+        <button class="chip" id="fScored" aria-pressed="false">Has a flood</button>
+        <button class="chip" id="fGrid" aria-pressed="false">Scored every day</button>
+        <button class="chip" id="fDiscg" aria-pressed="false">Has discharge</button>
+        <button class="chip" id="reset">Reset</button>
+      </div>
     </div>
-  </div>
-  <div class="ctl">
-    <label for="minev">Min events</label>
-    <div style="display:flex;align-items:center;gap:7px">
-      <input type="range" id="minev" min="0" max="10" step="1" value="0">
-      <span class="rdout" id="minevOut">any</span>
+    <div class="ctl">
+      <label for="minev">Min events</label>
+      <div style="display:flex;align-items:center;gap:7px">
+        <input type="range" id="minev" min="0" max="10" step="1" value="0">
+        <span class="rdout" id="minevOut">any</span>
+      </div>
     </div>
   </div>
 </div>
@@ -2691,6 +2718,13 @@ let grpKey = "grid_crpss", grpLead = 3, grpLevel = 0;
 
 function renderSummary(){
   const el = $("grp");
+  /* Grab the filter set BEFORE the rebuild below. Once el.innerHTML is
+     reassigned the node is out of the document and getElementById can no
+     longer find it -- but a JS reference keeps it alive while detached, and
+     appendChild puts it back with its state and its handlers intact. Looking
+     it up afterwards would return null and the filters would vanish on the
+     first chip click. */
+  const fset = $("filterset");
   const gk = (el.dataset.group || "country");
   const L = LAYERS.find(x => x.k === grpKey) || LAYERS[0];
   const save = [lead, levelIdx];
@@ -2737,6 +2771,7 @@ function renderSummary(){
           <select id="sumGroup">${GROUPS.map(g =>
             `<option value="${g.k}"${g.k === gk ? " selected" : ""}>${g.n}</option>`).join("")}</select></div>
       </div>
+      <div class="sumfilters" id="sumFilterSlot"></div>
       <table><thead><tr>
         <th>${GROUPS.find(g => g.k === gk).n}</th>
         <th>Gauges</th>
@@ -2754,9 +2789,14 @@ function renderSummary(){
       <p class="cap" style="margin-top:12px">Median, never mean: the skill scores are
       unbounded below, so one bad gauge moves a mean and cannot move a median.
       "With a value" is the sample each median rests on \u2014 where it is small, the
-      median is an anecdote. The chips in the bar above the map filter these rows
-      too.</p>
+      median is an anecdote. The filters sit with this table because this table
+      is all they reach — every card above it is computed over the whole run,
+      server-side, and no filter touches those numbers.</p>
     </div>`;
+  /* After every rebuild, not once on tab switch: the innerHTML above wipes
+     the card each time the metric or the grouping changes, and a chip click
+     re-enters here through afterFilterChange(). */
+  if (fset) $("sumFilterSlot").appendChild(fset);
   $("sumGroup").onchange = e => { el.dataset.group = e.target.value; renderSummary(); };
   $("grpMetric").onchange = e => { grpKey = e.target.value; renderSummary(); };
   const gl = $("grpLead"), gv = $("grpLevel");
@@ -2870,6 +2910,20 @@ function boot(data){
   resize(); fit();
 }
 
+/* The chips gate the summary as well as the map: renderSummary() calls
+   visible(). But they used to redraw the canvas only, so on the Summary tab a
+   click flipped filt and nothing on screen moved -- the table kept the old
+   population until you switched tabs or changed Metric/Group by. Re-render it
+   here when it is the visible tab.
+   Scope, so nobody reads more into the chips than is there: they reach the
+   "Any metric, broken down by group" card and nothing else. Every card above
+   it comes from /api/overview, computed server-side over the whole run, and no
+   chip touches those numbers. */
+function afterFilterChange(){
+  draw(); renderLegend();
+  if ($("summary").classList.contains("on")) renderSummary();
+}
+
 $("group").onchange = fillLayers;
 $("layer").onchange = onLayer;
 $("lead").oninput = e => { lead = +e.target.value;
@@ -2878,13 +2932,13 @@ $("level").onchange = e => { levelIdx = +e.target.value; draw(); renderLegend();
 $("thr").onchange = e => { skillThr = +e.target.value; draw(); renderLegend(); };
 $("minev").oninput = e => { filt.minev = +e.target.value;
   $("minevOut").textContent = filt.minev ? "≥ " + filt.minev : "any";
-  draw(); renderLegend(); };
+  afterFilterChange(); };
 for (const [id, key] of [["fAssigned","assigned"],["fScored","scored"],
                          ["fGrid","grid"],["fDiscg","discharge"]]){
   $(id).onclick = () => {
     filt[key] = !filt[key];
     $(id).setAttribute("aria-pressed", String(filt[key]));
-    draw(); renderLegend();
+    afterFilterChange();
   };
 }
 $("reset").onclick = () => {
@@ -2895,6 +2949,7 @@ $("reset").onclick = () => {
   $("fDiscg").setAttribute("aria-pressed","false");
   $("minev").value = 0; $("minevOut").textContent = "any";
   fit(); renderLegend();
+  if ($("summary").classList.contains("on")) renderSummary();
 };
 $("zin").onclick = () => { view.s *= 1.5; draw(); };
 $("zout").onclick = () => { view.s /= 1.5; draw(); };
@@ -2968,12 +3023,17 @@ $("tabMap").onclick = () => {
   $("tabMap").setAttribute("aria-pressed","true");
   $("tabSum").setAttribute("aria-pressed","false");
   $("stage").classList.remove("off"); $("summary").classList.remove("on");
+  $("bar").classList.remove("summaryview");
+  /* #filterset was the bar's last child, so appendChild restores its exact
+     place. renderSummary() takes it away again on the way back. */
+  $("bar").appendChild($("filterset"));
   resize();
 };
 $("tabSum").onclick = () => {
   $("tabSum").setAttribute("aria-pressed","true");
   $("tabMap").setAttribute("aria-pressed","false");
   $("stage").classList.add("off"); $("summary").classList.add("on");
+  $("bar").classList.add("summaryview");
   renderOverview(); renderSummary();
 };
 
