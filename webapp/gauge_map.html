@@ -268,6 +268,67 @@ summary{font-size:12px; color:var(--ink-2); cursor:pointer; padding:4px 0}
   background:#fff8e6; border:1px solid #f0dca8; border-radius:8px;
   padding:9px 12px; font-size:12px; color:#6b5415; line-height:1.5; margin-bottom:12px;
 }
+
+/* ------------------------------------------------- metric explanations ---
+   Every metric named on the summary page is a button that opens its own
+   derivation. The one-line caption under a metric says how to READ it; this
+   says how it was COMPUTED, which is a different question and the one a
+   reader checking our work actually has. */
+.mexp{
+  font:inherit; color:inherit; background:none; border:0; padding:0;
+  cursor:help; text-align:left;
+  border-bottom:1px dotted var(--rule-2);
+}
+.mexp:hover,.mexp:focus-visible{border-bottom-color:var(--accent); color:var(--accent)}
+.mexp::after{
+  content:"?"; font-size:8.5px; font-weight:700; line-height:1;
+  display:inline-block; vertical-align:super; margin-left:3px;
+  color:var(--ink-3);
+}
+.mexp:hover::after,.mexp:focus-visible::after{color:var(--accent)}
+h3 .mexp{border-bottom:0}
+h3 .mexp::after{font-size:9.5px; margin-left:4px}
+
+#mdlg{
+  border:1px solid var(--rule-2); border-radius:12px; padding:0;
+  max-width:640px; width:calc(100% - 32px); color:var(--ink);
+  background:var(--panel); box-shadow:0 12px 48px rgba(36,55,84,.22);
+}
+#mdlg::backdrop{background:rgba(29,29,36,.34)}
+#mdlg .mhead{
+  display:flex; align-items:flex-start; gap:12px;
+  padding:16px 18px 10px; border-bottom:1px solid var(--rule);
+}
+#mdlg .mhead h3{margin:0; font-size:15px; flex:1}
+#mdlg .mhead p{margin:3px 0 0; font-size:12px; color:var(--ink-3); line-height:1.5}
+#mdlg .mclose{
+  font:inherit; font-size:18px; line-height:1; cursor:pointer;
+  background:none; border:0; color:var(--ink-3); padding:2px 4px; border-radius:5px;
+}
+#mdlg .mclose:hover{background:var(--panel-2); color:var(--ink)}
+#mdlg .mbody{padding:14px 18px 18px; max-height:min(62vh,540px); overflow:auto}
+#mdlg h4{
+  margin:14px 0 5px; font-size:10.5px; text-transform:uppercase;
+  letter-spacing:.5px; color:var(--ink-3); font-weight:650;
+}
+#mdlg h4:first-child{margin-top:0}
+#mdlg p{margin:0 0 8px; font-size:12.5px; line-height:1.6}
+#mdlg ol,#mdlg ul{margin:0 0 8px; padding-left:19px; font-size:12.5px; line-height:1.6}
+#mdlg li{margin-bottom:4px}
+#mdlg .math{
+  background:var(--panel-2); border:1px solid var(--rule); border-radius:7px;
+  padding:9px 12px; margin:0 0 10px; font-size:12.5px; line-height:1.65;
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace; overflow-x:auto;
+}
+#mdlg .math b{font-weight:650; color:var(--ink-2)}
+#mdlg .src{
+  font-size:11px; color:var(--ink-3); margin-top:14px; padding-top:10px;
+  border-top:1px solid var(--rule); line-height:1.55;
+}
+#mdlg .src code{
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+  background:var(--panel-2); padding:1px 4px; border-radius:4px; font-size:10.5px;
+}
 </style>
 </head>
 <body>
@@ -360,6 +421,14 @@ summary{font-size:12px; color:var(--ink-2); cursor:pointer; padding:4px 0}
   <div id="ovw"></div>
   <div id="grp"></div>
 </div>
+
+<dialog id="mdlg" aria-labelledby="mdlgTitle">
+  <div class="mhead">
+    <div><h3 id="mdlgTitle"></h3><p id="mdlgOne"></p></div>
+    <button class="mclose" id="mdlgClose" aria-label="Close">&times;</button>
+  </div>
+  <div class="mbody" id="mdlgBody"></div>
+</dialog>
 
 <script>
 (() => {
@@ -1629,7 +1698,7 @@ function cardSeriesDistance(){
   }).join("");
 
   return `<div class="card">
-    <h3>Did the flood last as long?</h3>
+    <h3>${mex("series_distance", "Did the flood last as long?")}</h3>
     <p class="cap">${(S.runs || 0).toLocaleString()} runs over
       ${(S.gauges || 0).toLocaleString()} gauges, Ehret &amp; Zehe (2011)
       computed on each of the 51 members separately. This card takes the
@@ -1877,9 +1946,9 @@ function cardScorecard(){
   const num = (v, d=2, signed=true) => (v == null || !isFinite(v)) ? "—"
     : (signed && v > 0 ? "+" : "") + v.toFixed(d);
   const rows = [
-    ["CRPSS", h.crpss_med, p.crpss, h.gauges,
+    [mex("crpss", "CRPSS"), h.crpss_med, p.crpss, h.gauges,
      "Continuous ranked probability skill against each gauge's own seasonal climatology."],
-    ["CRPSS, gauges that flooded", h.crpss_med_flooded, null, h.flooded,
+    [mex("crpss", "CRPSS, gauges that flooded"), h.crpss_med_flooded, null, h.flooded,
      "The same score restricted to gauges that exceeded RP2 at least once."],
     // The unconditional RPSS row is deliberately absent. It read +0.77, and
     // that number was a majority of gauges scoring exactly 1.0 by construction
@@ -1887,12 +1956,12 @@ function cardScorecard(){
     // to be printed next to "this number is degenerate" does not belong on a
     // scorecard: a reader who skims the table takes the number and leaves the
     // caveat behind. Only the conditioned version is shown.
-    ["RPSS, gauges that flooded", h.rpss_med_flooded, null, h.flooded,
+    [mex("rpss", "RPSS, gauges that flooded"), h.rpss_med_flooded, null, h.flooded,
      "Over ordered return-period bands, on the gauges where those bands were " +
      "actually exercised. There is no unconditional version in this table on purpose."],
-    ["Spread ÷ error", h.sr_med, p.sr, h.gauges, false,
+    [mex("spread_ratio", "Spread ÷ error"), h.sr_med, p.sr, h.gauges, false,
      "Ensemble spread over the error of the ensemble mean. One is well dispersed."],
-    ["Brier skill, RP2", h.bss_med, p.bss, h.bss_n,
+    [mex("bss", "Brier skill, RP2"), h.bss_med, p.bss, h.bss_n,
      "Against each gauge's own base rate, the only reference a yes/no forecast has."],
   ];
   return `<div class="card">
@@ -1923,7 +1992,9 @@ function cardScorecard(){
       constant, so its spread, its tails and its pooled counterpart describe the
       gauge network rather than the forecast. The same caution applies to the
       "RPSS, every day" map layer, which is still unconditioned.</div>
-    <table><thead><tr><th>Metric</th><th>Median gauge</th><th>Pooled</th>
+    <table><thead><tr><th>Metric</th>
+      <th>${mex("crps_pool", "Median gauge")}</th>
+      <th>${mex("crps_pool", "Pooled")}</th>
       <th>Gauges</th></tr></thead><tbody>
       ${rows.map(row => {
         const [n, m, pl, g] = row;
@@ -1954,7 +2025,7 @@ function cardByLead(){
       {n: "CRPSS, median", v: L.map(r => r.crpss_med)},
     ]});
   return `<div class="card">
-    <h3>Skill by lead day</h3>
+    <h3>${mex("crpss", "Skill by lead day")}</h3>
     <p class="cap">${sampleLine()} Every lead is scored from every init, so no
       lead is better sampled than another — each rests on about
       ${Math.round((OVW.head.pairs||0)/15).toLocaleString()} pairs.</p>
@@ -2056,7 +2127,7 @@ function cardSpread(){
 
   const pc = v => v == null ? "—" : (v * 100).toFixed(0) + "%";
   return `<div class="card">
-    <h3>Is it the spread, or where the centre sits?</h3>
+    <h3>${mex("spread_ratio", "Is it the spread, or where the centre sits?")}</h3>
     <p class="cap">Mean squared error splits exactly into a <b>systematic</b>
       part — a standing offset between the ensemble mean and the gauge — and a
       <b>random</b> part. Only the random part is something a wider ensemble
@@ -2167,7 +2238,7 @@ function cardRpss(){
   });
 
   return `<div class="card">
-    <h3>Does it get the flood category right?</h3>
+    <h3>${mex("rpss", "Does it get the flood category right?")}</h3>
     <p class="cap">Ranked probability skill score over four ordered bands —
       below RP2, RP2–5, RP5–10, above RP10. Where CRPSS asks how far off the
       forecast was in cumecs, this asks whether it put its probability in the
@@ -2254,7 +2325,7 @@ function cardPeakHeight(){
     ]}) : '<div class="empty">No per-lead peak boxes.</div>';
 
   return `<div class="card">
-    <h3>Was the flood the right size?</h3>
+    <h3>${mex("peak_height", "Was the flood the right size?")}</h3>
     <p class="cap">${C.src} This card takes the <b>height</b> axis only; the
       timing axis is in the next section. ${(a.runs||0).toLocaleString()} runs
       over ${(C.P.gauges||0).toLocaleString()} gauges.</p>
@@ -2355,7 +2426,7 @@ function cardPeakTiming(){
     ]}) : '<div class="empty">No peak boxes on a fixed window.</div>';
 
   return `<div class="card">
-    <h3>When did the flood arrive?</h3>
+    <h3>${mex("peak_timing", "When did the flood arrive?")}</h3>
     <p class="cap">${C.src} This card takes the <b>timing</b> axis.
       ${(a.runs||0).toLocaleString()} runs over
       ${(C.P.gauges||0).toLocaleString()} gauges. Containment places the observed
@@ -2545,7 +2616,7 @@ function cardReliability(){
   const sci = v => v == null ? "—" : v.toFixed(5);
   const top = pts[nb - 1];
   return `<div class="card">
-    <h3>Reliability, sharpness and resolution</h3>
+    <h3>${mex("bss", "Reliability, sharpness and resolution")}</h3>
     <p class="cap">WMO-1364 Figures 8 and 9. Pooled over every gauge — ranks and
       probability bins are dimensionless outcomes, so adding them across gauges adds
       like to like, unlike adding cumecs of CRPS.</p>
@@ -2653,7 +2724,7 @@ function cardRank(){
           <span><i class="dash" style="background:repeating-linear-gradient(90deg,#eb6834 0 3px,transparent 3px 6px)"></i>uniform (${(uni*100).toFixed(1)}%)</span>`,
   });
   return `<div class="card">
-    <h3>Which way does the ensemble miss?</h3>
+    <h3>${mex("rank", "Which way does the ensemble miss?")}</h3>
     <p class="cap">Where the observation fell among the 51 sorted members, over
       ${n.toLocaleString()} forecast–observation pairs${ovwLead === "all"
       ? " at every lead" : ` at lead day ${ovwLead}`}. A calibrated ensemble is flat
@@ -2735,6 +2806,420 @@ function wireCrosshairs(root){
   });
 }
 
+/* ------------------------------------------------- metric explanations ---
+   How each number was COMPUTED, not how to read it. The captions already say
+   how to read it; this is for the reader who wants to check our arithmetic,
+   and for the one who has to decide whether our CRPSS is comparable with
+   somebody else's. Every entry names the file that produces the number, so
+   the page and the code cannot drift apart without it being obvious.
+
+   Written out rather than linked because the audience for this map includes
+   people who will never open the repository. */
+const METRIC_DOCS = {
+
+crpss: {
+  n: "CRPSS — continuous ranked probability skill score",
+  one: "How much better the whole ensemble distribution is than the gauge's own seasonal climatology.",
+  b: `<h4>What it answers</h4>
+    <p>CRPS scores a <i>distribution</i> against a single observed value, so it
+    rewards an ensemble for being both centred and appropriately narrow. One
+    forecast, one observation, one number, in m³/s — lower is better, and
+    zero is a perfect point forecast.</p>
+    <h4>The formula</h4>
+    <div class="math">CRPS = mean<sub>i</sub> |x<sub>i</sub> − y|
+      − <b>½</b> · (1/m²) · Σ<sub>i</sub>Σ<sub>j</sub> |x<sub>i</sub> − x<sub>j</sub>|</div>
+    <p><b>x</b> are the 51 members, <b>y</b> the observation, <b>m</b> = 51. The
+    first term is accuracy, the second is spread: an ensemble is charged for
+    being wrong and credited for admitting uncertainty, and the half stops it
+    buying credit by spreading out forever.</p>
+    <p>The double sum is evaluated from the sorted-order identity rather than
+    by looping over pairs, which makes it O(m log m):</p>
+    <div class="math">ΣΣ |x<sub>i</sub> − x<sub>j</sub>|
+      = 2 · Σ<sub>i</sub> x<sub>(i)</sub> · (2i − m − 1)</div>
+    <h4>The skill score</h4>
+    <div class="math">CRPSS = 1 − CRPS<sub>forecast</sub> / CRPS<sub>reference</sub></div>
+    <p>Zero means no better than the reference. Negative means worse. It is
+    unbounded below, which is why every aggregate on this page is a median.</p>
+    <h4>The reference</h4>
+    <p>Each gauge's <b>own seasonal climatology</b> — the distribution of
+    flows that gauge saw on the same day of year, across its record. Not a
+    global climatology and not a persistence forecast.</p>
+    <p>The stored climatology is a set of percentile levels that are
+    <b>tail-weighted, not uniformly spaced</b>. Treating them as an equally
+    weighted sample understates the reference's CRPS by about 10% — measured
+    — and would flatter every skill score built on it by the same amount. They
+    are resampled onto a uniform grid in probability first.</p>
+    <h4>The fair variant</h4>
+    <p>The plain estimator is biased by ensemble size: a bigger ensemble scores
+    better for free. The fair version divides the pairwise term by
+    <b>m(m−1)</b> instead of m², removing it. That is what makes a 51-member
+    score comparable with an 11-member reforecast, so use the fair line for any
+    comparison across ensemble sizes.</p>`,
+  src: "<code>crps_batch()</code> in <code>s5c_score_grid.py</code>; aggregated in <code>serve_map.py</code>. The app computes the same quantity in <code>src/lib/metrics/crps.ts</code>."
+},
+
+crps_pool: {
+  n: "Median gauge, versus pooled",
+  one: "Two honest answers to two different questions. They disagree by more than a point.",
+  b: `<h4>Why there are two columns</h4>
+    <p>They are not an estimate and a check on it. They answer different
+    questions, and neither is the right one on its own.</p>
+    <h4>Pooled</h4>
+    <div class="math">1 − (Σ<sub>gauges</sub> Σ<sub>days</sub> CRPS)
+      / (Σ<sub>gauges</sub> Σ<sub>days</sub> CRPS<sub>ref</sub>)</div>
+    <p>Raw scores summed across every gauge and day, then divided once. CRPS is
+    in m³/s, so <b>one large river outweighs a hundred small ones</b>. This
+    answers "how much error is there in total", which is the right question if
+    you care about water volume.</p>
+    <h4>Median gauge</h4>
+    <div class="math">median<sub>gauges</sub> ( 1 − Σ<sub>days</sub> CRPS
+      / Σ<sub>days</sub> CRPS<sub>ref</sub> )</div>
+    <p>Each gauge gets its own skill score first; the median is taken over
+    gauges. Every gauge counts once, whatever its size. This answers "how does
+    a typical gauge do".</p>
+    <h4>What to watch</h4>
+    <p>Quoting one alone is the error. If the two disagree, that disagreement
+    is itself a finding about the network — it means skill is distributed
+    unevenly with river size.</p>
+    <p>Medians are used rather than means throughout because a skill score is
+    unbounded below: a single catastrophic gauge moves a mean and cannot move a
+    median.</p>`,
+  src: "Both are computed in the overview SQL in <code>serve_map.py</code>, from the per-gauge sums written by <code>s5c_score_grid.py</code>."
+},
+
+rpss: {
+  n: "RPSS — ranked probability skill score",
+  one: "Whether the forecast puts the day in the right flood band, with partial credit for being close.",
+  b: `<h4>What it answers</h4>
+    <p>RPS scores an <i>ordered</i> categorical forecast. The categories here
+    are return-period bands, so being one band out is penalised less than being
+    three bands out — which a plain hit-or-miss score cannot express.</p>
+    <h4>The formula</h4>
+    <div class="math">RPS = Σ<sub>k</sub> ( F<sub>k</sub> − O<sub>k</sub> )²</div>
+    <p><b>F<sub>k</sub></b> is the share of members at or below band k — the
+    cumulative forecast probability. <b>O<sub>k</sub></b> is 1 if the
+    observation was at or below band k, else 0. Summed over the bands, so the
+    unit is dimensionless and lower is better.</p>
+    <div class="math">RPSS = 1 − mean RPS / mean RPS<sub>climatology</sub></div>
+    <h4>The two-threshold convention — read this one</h4>
+    <p>The forecast and the observation are <b>not</b> put on the same ladder:</p>
+    <ul>
+      <li>members are categorised against return levels fitted to <b>the model's
+      own retrospective</b> for that reach;</li>
+      <li>the observation is categorised against return levels fitted to <b>the
+      gauge's own record</b>.</li>
+    </ul>
+    <p>Both sides answer "which band of <i>its own</i> distribution is this
+    in". That deliberately scores the forecast's <i>relative</i> call rather
+    than charging it for a systematic offset between model and gauge — which
+    this model has. It also means an RPSS here is not comparable with one that
+    put both sides on the gauge's ladder.</p>
+    <h4>Why the unconditional version is not on the scorecard</h4>
+    <p>A gauge that never floods and never puts a member above RP2 scores
+    RPS = 0 and RPSS = 1 <b>by construction</b>. Two fifths of the network does
+    exactly that. Those gauges do not drag the median down — they sit above it
+    — but they make the distribution, its tails and its pooled counterpart a
+    description of the gauge network rather than of the forecast. Only the
+    version conditioned on gauges that actually flooded is shown.</p>`,
+  src: "Categories and sums in <code>s5c_score_grid.py</code>; the skill ratio in <code>serve_map.py</code>. The app's version is <code>src/lib/metrics/rps.ts</code>."
+},
+
+spread_ratio: {
+  n: "Spread ÷ error",
+  one: "Whether the ensemble's width matches the size of its own mistakes.",
+  b: `<h4>What it answers</h4>
+    <p>A well-dispersed ensemble is wrong by about as much as it says it might
+    be. One is the target. Below one is under-dispersion — overconfident.
+    Above one is over-dispersion.</p>
+    <h4>The formula</h4>
+    <div class="math">spread ÷ error =
+      √( mean<sub>days</sub> var(members) )
+      ⁄ √( mean<sub>days</sub> ( mean(members) − y )² )</div>
+    <p>Both sides are RMS quantities in m³/s, averaged over the gauge's scored
+    days before the square root. The variance uses the sample convention
+    (dividing by m−1), and the error is that of the <b>ensemble mean</b>, not
+    of the median.</p>
+    <h4>The debiased version, and why it matters</h4>
+    <p>Mean squared error decomposes into bias squared plus the variance of the
+    error. At the median gauge, <b>bias² is 50.9% of it</b>. So a ratio below
+    one is <i>not</i> evidence of under-dispersion: take each gauge's own mean
+    bias out and the ratio comes out <b>above</b> one.</p>
+    <div class="math">debiased error² = mean(( mean(members) − y )²)
+      − ( mean(mean(members) − y) )²</div>
+    <p>Both are drawn so the difference is visible rather than asserted. If you
+    quote this metric, say which one you mean — they point in opposite
+    directions.</p>`,
+  src: "Per-gauge sums of variance and squared error in <code>s5c_score_grid.py</code>; both ratios formed in the overview SQL in <code>serve_map.py</code>."
+},
+
+bss: {
+  n: "Brier skill score at RP2",
+  one: "How good the probability of exceeding the 2-year flood is, against the gauge's own base rate.",
+  b: `<h4>What it answers</h4>
+    <p>The Brier score is the mean squared error of a probability forecast of a
+    yes/no event — here, "will this gauge exceed its 2-year return level
+    today".</p>
+    <h4>The formula</h4>
+    <div class="math">BS = mean<sub>days</sub> ( p − o )²</div>
+    <p><b>p</b> is the share of members above the <i>model's</i> RP2 level for
+    that reach. <b>o</b> is 1 if the observation exceeded the <i>gauge's</i> RP2
+    level, else 0 — the same two-threshold convention RPSS uses.</p>
+    <div class="math">BSS = 1 − BS / BS<sub>reference</sub></div>
+    <h4>The reference</h4>
+    <p>Each gauge's <b>own base rate</b>: the fraction of its scored days that
+    actually exceeded RP2, forecast as a constant. That is the only reference a
+    yes/no forecast has that does not require a second model.</p>
+    <h4>What to watch</h4>
+    <p>This score is dominated by <b>reliability</b>, not discrimination. The
+    probabilities separate flood days from quiet days considerably better than
+    the skill score suggests — they are just mis-calibrated in level. Pooled
+    and per-gauge versions of this one differ by an order of magnitude, for the
+    same reason the two CRPSS columns differ. Treat the probability as a flag
+    whose ranking is useful and whose magnitude is not.</p>`,
+  src: "<code>add_brier()</code> in <code>s5c_score_grid.py</code>, scored at RP2, RP5 and RP10; RP2 is the one shown."
+},
+
+rank: {
+  n: "Rank histogram",
+  one: "Where the observation falls among the sorted members, counted over every scored day.",
+  b: `<h4>What it answers</h4>
+    <p>If the ensemble were perfectly calibrated, the observation would be
+    equally likely to land in any of the 52 slots formed by 51 sorted members.
+    The shape of the histogram names the failure.</p>
+    <h4>How the rank is computed</h4>
+    <div class="math">rank = #{ x<sub>i</sub> &lt; y }
+      + random tie-break among #{ x<sub>i</sub> = y }</div>
+    <p>Ties are broken at random rather than always rounding one way, which
+    would put a spurious spike at one end on rivers that read zero for long
+    stretches.</p>
+    <h4>Reading the shape</h4>
+    <ul>
+      <li><b>Flat</b> — calibrated.</li>
+      <li><b>U-shaped</b> — under-dispersed: the observation falls outside the
+      ensemble more often than it should.</li>
+      <li><b>Sloped</b> — biased: a tilt toward the low ranks means the model
+      ran high.</li>
+      <li><b>Dome</b> — over-dispersed.</li>
+    </ul>
+    <h4>What to watch</h4>
+    <p>The two outer bars carry most of the information, and they reverse
+    between samples. On all days the observation falls <i>below every member</i>
+    far more often than chance — the model runs high. On flood windows the
+    event run gives the opposite, with the observation above every member 43.7%
+    of the time. <b>Neither sample sees both.</b> Quote them together or not at
+    all.</p>`,
+  src: "Rank counts accumulated in <code>s5c_score_grid.py</code> into fixed bins per gauge and lead."
+},
+
+peak_height: {
+  n: "Peak height",
+  one: "Whether the ensemble reached the height the flood actually reached.",
+  b: `<h4>What it answers</h4>
+    <p>Scores restricted to the flood window, asking only about <b>amplitude</b>:
+    did any member get as high as the observed peak, and where did the observed
+    peak sit in the ensemble's own range of peaks?</p>
+    <h4>How it is computed</h4>
+    <ol>
+      <li>Take each member's own maximum within the event window — <b>not</b>
+      the maximum of the ensemble median, which is a different and smaller
+      number.</li>
+      <li>Compare the observed peak against that distribution of 51 member
+      peaks.</li>
+    </ol>
+    <h4>Why per-member, not the median line</h4>
+    <p>Members peak at different times. Taking the median across members at
+    each timestep and then its maximum loses about <b>19% of peak height</b>
+    purely to timing spread — the pointwise median is not a hydrograph any
+    member produced. Amplitude questions are therefore asked per member and
+    pooled afterwards.</p>
+    <h4>What to watch</h4>
+    <p>The headline result here is that the observed peak lands <b>above all 51
+    members</b> in a large share of events. That is an amplitude failure, and
+    it survives every timing control we applied — it is not an artefact of
+    comparing at the wrong moment.</p>`,
+  src: "<code>s5d_peakbox.py</code>, per gauge, event and init; served through <code>/api/peakbox</code>."
+},
+
+peak_timing: {
+  n: "Peak timing",
+  one: "When the ensemble said the flood would arrive, against when it did.",
+  b: `<h4>What it answers</h4>
+    <p>Timing alone, with height set aside: the offset between the observed
+    peak day and the forecast peak day, within the event window.</p>
+    <h4>How it is computed</h4>
+    <p>The peak-box construction summarises each run as five percentiles of
+    member peak <b>time</b> and five of member peak <b>height</b>, so timing and
+    amplitude can be read separately instead of being mixed into one
+    hydrograph score.</p>
+    <div class="math">MAPTE = mean | t<sub>peak,forecast</sub>
+      − t<sub>peak,observed</sub> |</div>
+    <h4>What to watch</h4>
+    <p>Member peak times span about <b>4.75 days</b> within a single run, so a
+    one-number timing error for an ensemble is a summary of a wide
+    distribution, never a property of the forecast. Quote the spread with it.</p>
+    <p>Timing is also <b>not</b> the cause of the low centre: widening the
+    verification window to ±2 days recovers only about 3.7 points. The failure
+    this evaluation keeps finding is amplitude, not phase.</p>`,
+  src: "<code>s5d_peakbox.py</code> for the percentiles; the per-run MAPTE layer is built in <code>s9_gauge_map.py</code>."
+},
+
+series_distance: {
+  n: "Series Distance",
+  one: "Splits the error into getting the flood at all, its size, and its timing.",
+  b: `<h4>What it answers</h4>
+    <p>A single error number cannot say <i>why</i> a hydrograph was wrong.
+    Series Distance matches rising and falling limbs between forecast and
+    observation first, then reports three separate things.</p>
+    <h4>The three components</h4>
+    <ul>
+      <li><b>Occurrence</b> — limbs present in one series and not the other.
+      This is the flood being missed or invented outright.</li>
+      <li><b>Amplitude</b> — height difference on the limbs that <i>were</i>
+      matched.</li>
+      <li><b>Timing</b> — the offset on those same matched limbs.</li>
+    </ul>
+    <p>A fourth layer, <b>direction</b>, reports whether the misses are
+    under-flooding or over-flooding, signed so that under-flooding reads red
+    like every other diverging layer on this map.</p>
+    <h4>What to watch</h4>
+    <p>Occurrence failure is overwhelmingly <b>misses, not false alarms</b>, and
+    it tracks the <i>height</i> of the event rather than its timing. Computed
+    per member rather than on a collapsed line, the amplitude term grows and
+    the timing term does not — the same conclusion the peak-box reaches by a
+    different route.</p>`,
+  src: "<code>s5f_series_distance.py</code>, after Ehret &amp; Zehe (2011)."
+},
+
+detection: {
+  n: "POD, FAR and CSI",
+  one: "Hit rate, false alarm ratio, and the combination of the two that survives across events.",
+  b: `<h4>The contingency table</h4>
+    <p>Every (gauge, event, level) is a hit, miss, false alarm or correct
+    negative, from whether the forecast crossed the level and whether the
+    observation did.</p>
+    <div class="math"><b>POD</b> = hits / (hits + misses)
+      <br><b>FAR</b> = false alarms / (hits + false alarms)
+      <br><b>CSI</b> = hits / (hits + misses + false alarms)</div>
+    <h4>Which crossing definition</h4>
+    <p>"The forecast crossed" has three defensible readings, and they do not
+    agree: <b>any member</b> crossing, a <b>majority of members</b> crossing, or
+    the <b>ensemble median</b> crossing give roughly 76%, 25% and 15% at RP2.
+    The any-member reading overstates the warn rate by about threefold against
+    the median. Always say which one a number uses.</p>
+    <h4>Why CSI, and not HSS or MCC</h4>
+    <p>HSS and MCC are chance-corrected, and the correction reads the count of
+    <b>correct negatives</b> — which depends on how wide a window you drew and
+    how many levels you scored, not on the forecast. They rank forecasts
+    <i>within</i> one event honestly and cannot be compared <i>across</i>
+    events. CSI ignores correct negatives entirely, so it is window-invariant
+    and is the one to use across events.</p>
+    <p>CSI is still not invariant to the number of levels scored, and a CSI
+    median across events should not be quoted.</p>`,
+  src: "Contingency counts in <code>src/lib/metrics/contingency.ts</code> and the event stages; the map layers are built in <code>s9_gauge_map.py</code>."
+},
+
+skill_horizon: {
+  n: "Skill horizon",
+  one: "The last lead day at which the forecast still beats its reference.",
+  b: `<h4>What it answers</h4>
+    <p>A single lead-day number, in the GloFAS style: how far ahead the forecast
+    is still worth more than climatology.</p>
+    <div class="math">horizon = max { lead : CRPSS(lead) &gt; 0 }</div>
+    <h4>What to watch</h4>
+    <p>This reads as "skill decays with lead", and on this archive that
+    inference is <b>not safe</b>. Different leads score different <i>target
+    days</i>: lead 0 verifies near the init dates, lead 14 verifies two weeks
+    later. On a short run those are different weather, and the confound is
+    larger than the lead effect — holding the target day fixed removed about
+    <b>60%</b> of the apparent improvement on this sample.</p>
+    <p>The reference moves with it, too: climatology, which knows nothing of
+    any forecast, falls by the same 14% across the axis. A lead effect can only
+    be read by comparing the same target day forecast from different inits.</p>`,
+  src: "Derived from the per-lead CRPSS in <code>serve_map.py</code>; the layer is assembled in <code>s9_gauge_map.py</code>."
+},
+
+crpss_retro: {
+  n: "CRPSS against the retrospective",
+  one: "The same skill score with the model's own hindcast as reference instead of the gauge's climatology.",
+  b: `<h4>What it answers</h4>
+    <p>Swapping the reference separates two things the gauge-climatology
+    version mixes: <b>model error</b> (the simulation is wrong about this river)
+    and <b>forecast error</b> (the forecast is wrong about this week).</p>
+    <div class="math">CRPSS<sub>retro</sub> = 1 − CRPS<sub>forecast</sub>
+      / CRPS<sub>retrospective</sub></div>
+    <h4>What to watch</h4>
+    <p><b>The sign flips.</b> Against the gauge's climatology the forecast looks
+    one way; against the model's own retrospective it looks the other. Both are
+    correct answers to different questions, and the pair is the finding —
+    neither alone is.</p>
+    <p>Most of the low centre this evaluation reports is present in the
+    retrospective too, which means it is largely <b>model</b> error rather than
+    forecast error. Read this layer before quoting any forecast-skill number.</p>
+    <p>The slope of this score across lead days is spread, not skill.</p>`,
+  src: "<code>s5e_crpss_retro.py</code>, with the retrospective read at the resolution the thresholds were fitted at."
+}
+
+};
+
+/* The pairing between a short id and the heading or row it annotates. Kept
+   as one table so a renamed metric cannot quietly lose its explanation. */
+/* Which layer is an instance of which metric. The breakdown table can draw any
+   of the map's layers, so the explanation it offers has to follow the picker.
+   A layer absent from this table is a gauge PROPERTY, not a metric, and
+   correctly gets no derivation. */
+const LAYER_DOC = {
+  grid_crpss: "crpss", crpss_retro: "crpss_retro", grid_crpss_retro: "crpss_retro",
+  grid_rpss: "rpss", rpss_by_lead: "rpss",
+  grid_spread_ratio: "spread_ratio", grid_bss_rp2: "bss",
+  grid_rank_above: "rank", grid_rank_below: "rank",
+  skill_horizon: "skill_horizon", mapte_h: "peak_timing",
+  sd_dir: "series_distance", sd_occ: "series_distance",
+  sd_amp: "series_distance", sd_tim: "series_distance",
+  pod: "detection", far: "detection", csi: "detection",
+  any_crossed_by_level: "detection", member_share_by_level: "detection",
+  warn_lead_by_level: "detection", peak_share_by_level: "peak_height",
+};
+
+function mex(id, label){
+  const d = METRIC_DOCS[id];
+  if (!d) return label;
+  return `<button class="mexp" type="button" data-mex="${id}"` +
+         ` title="How this is calculated">${label}</button>`;
+}
+
+function openMetricDoc(id){
+  const d = METRIC_DOCS[id];
+  if (!d) return;
+  $("mdlgTitle").textContent = d.n;
+  $("mdlgOne").textContent = d.one;
+  $("mdlgBody").innerHTML = d.b +
+    `<div class="src"><b>Where it comes from.</b> ${d.src}</div>`;
+  const dlg = $("mdlg");
+  dlg.showModal();
+  $("mdlgBody").scrollTop = 0;
+}
+
+/* One delegated listener for the whole page: the summary is rebuilt wholesale
+   on every filter change, so per-button handlers would have to be re-attached
+   each time and one missed rebuild would silently kill the links. */
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-mex]");
+  if (b){ e.preventDefault(); openMetricDoc(b.dataset.mex); return; }
+});
+
+/* Close on the button, and on a click outside the panel. <dialog> already
+   closes on Escape. The backdrop is not a child of the dialog, so a click
+   whose target IS the dialog element but whose point falls outside its
+   content box is a backdrop click. */
+$("mdlgClose").onclick = () => $("mdlg").close();
+$("mdlg").addEventListener("click", e => {
+  if (e.target !== $("mdlg")) return;
+  const r = $("mdlg").getBoundingClientRect();
+  const inside = e.clientX >= r.left && e.clientX <= r.right &&
+                 e.clientY >= r.top  && e.clientY <= r.bottom;
+  if (!inside) $("mdlg").close();
+});
+
 /* ----------------------------------------------------------------- summary */
 const GROUPS = [
   {k:"country", n:"Country"},
@@ -2786,7 +3271,8 @@ function renderSummary(){
   el.innerHTML = `
     <div class="card">
       <h3>Any metric, broken down by group</h3>
-      <p class="cap">${L.note}</p>
+      <p class="cap">${L.note}${LAYER_DOC[L.k]
+        ? " " + mex(LAYER_DOC[L.k], "How " + L.n + " is calculated") : ""}</p>
       <div class="ctl" style="flex-direction:row; gap:16px; margin-bottom:12px;
            flex-wrap:wrap; align-items:flex-end">
         <div class="ctl"><label for="grpMetric">Metric</label>
