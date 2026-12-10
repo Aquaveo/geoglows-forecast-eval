@@ -85,9 +85,9 @@ PEAKBOX = (_Path(os.environ["GAUGE_EVAL_PEAKBOX"])
 # REACH, not of the gauge, so it arrives by river_id and is null for any gauge
 # the matcher never placed. Stream order divides this dataset's performance
 # more sharply than anything else measured, so it belongs in the groupings.
-MODEL_TABLE = _Path(os.environ.get(
-    "GAUGE_EVAL_MODEL_TABLE",
-    "/home/rhuber/development/geoglows-evax/.geoglows-cache/v2-model-table.parquet"))
+# Optional: the map checks .exists() and simply reports no stream order when it
+# is absent, so a run directory without it degrades rather than failing.
+MODEL_TABLE = _Path(os.environ.get("GAUGE_EVAL_MODEL_TABLE", C.OUT / "v2-model-table.parquet"))
 META_NAME = "gauge_map.json"
 
 # Every gauge that can be drawn. No filter on river_status, on discharge, or on

@@ -49,11 +49,19 @@ import json
 import datetime as dt
 from pathlib import Path
 
+import os
+
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-OUT_DIR = Path("/home/rhuber/development/geoglows-evax/.gauge-eval-full")
+import config as C
+
+# The run directory, like every other stage: config resolves GAUGE_EVAL_OUT and
+# falls back to .gauge-eval beside this file. This used to be one absolute path
+# into a particular machine's home directory, with no override, so the stage
+# could not run anywhere else at all.
+OUT_DIR = Path(os.environ.get("GAUGE_EVAL_OUT", C.OUT))
 BUNDLES = OUT_DIR / "bundles"
 OUT_NAME = "rps_timing_tolerance.parquet"
 

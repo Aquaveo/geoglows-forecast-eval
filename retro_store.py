@@ -121,9 +121,9 @@ class RetroStore:
 def default_dirs() -> list[_Path]:
     """Stage 7's directory and stage 7b's, in that order."""
     import config as C
-    ev = _Path(os.environ.get(
-        "GAUGE_EVAL_RETRO",
-        "/home/rhuber/development/geoglows-evax/.gauge-eval-full"))
+    # Defaults to the run directory. Point GAUGE_EVAL_RETRO at another run's
+    # output to borrow its retrospective instead of re-fetching one.
+    ev = _Path(os.environ.get("GAUGE_EVAL_RETRO", C.OUT))
     dirs = [ev]
     if C.OUT.resolve() != ev.resolve():
         dirs.append(C.OUT)

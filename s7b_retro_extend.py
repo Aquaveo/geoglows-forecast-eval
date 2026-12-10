@@ -56,9 +56,8 @@ CODEC = Blosc()
 DAYS_1940_TO_1970 = 10957
 
 # Stage 7's store. Read to find out what is already held; never written.
-RETRO = _Path(os.environ.get(
-    "GAUGE_EVAL_RETRO",
-    "/home/rhuber/development/geoglows-evax/.gauge-eval-full"))
+# Same variable and same default as retro_store.py: the run directory.
+RETRO = _Path(os.environ.get("GAUGE_EVAL_RETRO", C.OUT))
 
 # The forecast store's river order, which is also the retrospective's. The
 # assertion below is what makes that claim safe to rely on.

@@ -32,9 +32,12 @@ import config as C
 RP_COLS = (2, 5, 10, 25, 50, 100)
 OUT_NAME = "gauges_grid_model.parquet"
 
-SIM_RP = _Path(os.environ.get(
-    "GAUGE_EVAL_SIM_RP",
-    "/home/rhuber/development/geoglows-evax/.gauge-eval-full/sim_return_periods.parquet"))
+# Stage 2b writes exactly this file into the run directory, so that is the
+# default. It used to point at one machine's home directory, in a DIFFERENT
+# repository, which made the obvious default -- the output of the stage that
+# produces it -- unreachable without setting an environment variable nobody
+# had been told about.
+SIM_RP = _Path(os.environ.get("GAUGE_EVAL_SIM_RP", C.OUT / "sim_return_periods.parquet"))
 
 
 def main() -> None:

@@ -45,6 +45,53 @@ export GAUGE_EVAL_DB=/path/to/river-gauges.duckdb
 npm install
 ```
 
+### Every environment variable
+
+`GAUGE_EVAL_DB` is the only one you must set. Everything else defaults to the
+run directory, so a fresh clone works — but the defaults are listed because
+several stages read a file an earlier stage wrote, and when one is missing the
+failure looks like a missing file rather than a missing setting.
+
+| variable | default | what it is |
+|---|---|---|
+| `GAUGE_EVAL_DB` | `river-gauges.duckdb` (relative) | **Required.** The gauge database, several GB; `require_gauge_db()` says so if it is not found |
+| `GAUGE_EVAL_OUT` | `.gauge-eval` beside `run.py` | The run directory. Almost everything below is derived from it, so pointing this at another run moves them all together |
+| `GAUGE_EVAL_RETRO` | `$GAUGE_EVAL_OUT` | Retrospective store, to borrow another run's instead of re-fetching |
+| `GAUGE_EVAL_SIM_RP` | `$OUT/sim_return_periods.parquet` | Stage 2b's output, read by stage 4c |
+| `GAUGE_EVAL_MODEL_RP` | `gauges_grid_model.parquet` | Stage 4c's output, read by 5c, 5e and 7b |
+| `GAUGE_EVAL_MODEL_TABLE` | `$OUT/v2-model-table.parquet` | Optional: stream order and drainage area for the map. Absent, the map simply reports no stream order |
+| `GAUGE_EVAL_GRID_SCORES` | unset | Grid scores for the map; no default, the map omits those layers without it |
+| `GAUGE_EVAL_GRID_DIR` | the boxes file's directory | Where `serve_map.py` looks for the grid parquets |
+| `GAUGE_EVAL_PEAKBOX` | `$OUT/peakbox.parquet` | Stage 5d's output |
+| `GAUGE_EVAL_SD` | `$OUT/series_distance.parquet` | Stage 5f's output |
+| `GAUGE_EVAL_FDC` | `$OUT/fdc.parquet` | Stage 4d's output |
+| `GAUGE_EVAL_BOXES` | `$OUT/boxes_grid.parquet` | Stage 5c's output |
+| `GAUGE_EVAL_RIVID` | `$OUT/rivid.npy` | Stage 2's cached river-id array |
+| `GAUGE_EVAL_WORKERS` | `16` | Fetch concurrency. 16 saturates a measured 84 MB/s; more does not help |
+| `GAUGE_EVAL_DUCKDB_THREADS` | `6` | DuckDB thread count |
+| `GAUGE_EVAL_FORECAST_BASE` | the public S3 bucket | Forecast archive root, for pointing at reforecasts |
+| `GAUGE_EVAL_FORECAST_LIST` | that bucket's list endpoint | How the archive window is discovered |
+| `GAUGE_MAP_PORT` | `8766` | Port `serve-map` listens on |
+
+A real run is often spread across more than one directory — the grid run's
+outputs are large enough to want their own disk, and the event run's are not.
+That is what the per-file variables are for, and the defaults above are a
+single-directory convenience rather than the expected arrangement:
+
+```bash
+export GAUGE_EVAL_OUT=/path/to/event-run          # inventory, bundles, scores
+export GAUGE_EVAL_GRID_DIR=/other/disk/grid-run   # where serve_map looks
+export GAUGE_EVAL_BOXES=/other/disk/grid-run/boxes_grid.parquet
+export GAUGE_EVAL_SD=/other/disk/grid-run/series_distance.parquet
+export GAUGE_EVAL_FDC=/other/disk/grid-run/fdc.parquet
+export GAUGE_EVAL_PEAKBOX=/other/disk/peakbox/peakbox.parquet
+```
+
+Nothing warns you when one of these is left at its default and the file is
+simply absent: the map drops the layer and says the data is missing, which
+reads like a stage that was never run rather than a variable that was never
+set. If a layer you expect is empty, check these before re-running anything.
+
 ## Running it
 
 ```bash
