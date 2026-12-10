@@ -16,10 +16,21 @@ each one — then collapses that to one row per gauge for the map.
 | [geoglows-historical-eval](../geoglows-historical-eval) | the **retrospective**, 1940 onward | the whole paired daily record |
 | geoglows-evax | one reach, one event, in the browser | an uploaded gauge CSV |
 
-The third is the app this grew out of, and still depends on: every metric here
-is computed by the app's own `src/lib`, vendored under
-[`vendor/evax-lib`](vendor/README.md) so a batch number and an app number are
-the same number. **The app is the source of truth for metric code.**
+The third is the app this grew out of, and still depends on. **The app is the
+source of truth for metric code** — but which stages honour that differs, and
+the distinction matters when a number is quoted:
+
+| | scores | metric code |
+|---|---|---|
+| **event run** — `s5_assemble`, `s5_score`, `s5h_rps_timing_tolerance`, `s6_rollup` | flood windows | `score.ts`, over the app's own `src/lib` vendored under [`vendor/evax-lib`](vendor/README.md). A batch number and an app number are the same number. |
+| **grid run** — `s5c_score_grid` and the stages built on it | every gauge, every day | its own vectorised numpy. `crps_batch` reimplements CRPS deliberately, for speed: 350,000 sorts per init date across 229 dates is not something `score.ts` can carry. |
+
+The grid run is what every "All days" layer on the map rests on, so that second
+row covers more of the page than it looks. The reimplementation is faithful —
+checked against the app's brute-force form, agreeing to 4.3e-14 at 11 members
+and 8.5e-14 at 51 — but `vendor/sync.sh` does not watch it, so the agreement is
+not currently guarded by anything. Treat a change to either side as a change to
+both until that guard exists.
 
 ## What you need
 
@@ -60,10 +71,19 @@ Every forecast metric is a flood-event-window metric.
 
 **The median scored gauge has two floods.** 54% have two or more and only 6.9%
 reach five, so a single gauge's forecast score is an anecdote. The map's default
-layer is therefore KGE′ *minus that gauge's own retrospective control*,
-differenced per run before the median: whatever is wrong with the reach, the
-routing or the rating curve sits in both terms and cancels. Measured, its
-spread across gauges is 1.93 against 6.13 for the raw score.
+layer is therefore a *paired* one — the volume ratio of the forecast minus the
+same ratio for that gauge's own retrospective control, differenced per run
+before the median — so that whatever is wrong with the reach, the routing or
+the rating curve sits in both terms and cancels.
+
+**KGE′ is computed and stored but not mapped.** Every run here covers at most
+15 days, which is the forecast horizon and not a record: the median `kgeN` is
+exactly 15 and no run reaches 20. A ratio of means over 15 days is well
+defined, but a correlation over the same 15 points inside a single flood is
+not — 20% of run correlations come out negative — and nor is a ratio of
+standard deviations, 4.5% of which exceed 3. Rolling all three into one number
+produces a figure that moves for reasons that are not the model. The columns
+stay in the parquet so nothing is lost to a display decision.
 
 **No bias correction, global or local.** The app's `src/lib/bias/*` is
 deliberately not vendored, so it cannot be imported by accident.

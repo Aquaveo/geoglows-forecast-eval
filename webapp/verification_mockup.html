@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verification panels</title>
+<style>
+:root{
+  color-scheme: light;
+  --bg:#f6f9fb; --panel:#fff; --ink:#1d1d24; --ink-2:#445a80; --ink-3:#7b88a1;
+  --rule:#dbe1ec; --rule-2:#c3ccdc; --brand:#243754; --brand-ink:#fff;
+  --s1:#2a78d6; --s2:#eb6834; --ref:#9aa3af;
+  --shadow:0 1px 2px rgba(36,55,84,.06), 0 8px 24px rgba(36,55,84,.08);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.mast{background:var(--brand);color:var(--brand-ink);padding:12px 22px;
+  display:flex;gap:14px;align-items:baseline}
+.mast h1{font-size:15px;font-weight:650;margin:0}
+.mast .sub{font-size:12px;opacity:.8}
+.wrap{padding:20px 22px;max-width:1500px;margin:0 auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(430px,1fr));gap:16px}
+.card{background:var(--panel);border:1px solid var(--rule);border-radius:10px;
+  padding:16px 18px;box-shadow:var(--shadow)}
+.card h2{margin:0 0 2px;font-size:14px}
+.tag{font-size:10px;font-weight:650;letter-spacing:.4px;text-transform:uppercase;
+  padding:2px 7px;border-radius:999px;margin-left:8px;vertical-align:2px}
+.real{background:#e4f2e7;color:#1b5e2a}
+.mock{background:#fdf0e6;color:#8a4a1a}
+.q{font-size:12px;color:var(--ink-2);margin:4px 0 10px}
+.how{font-size:11px;color:var(--ink-3);line-height:1.5;margin-top:9px;
+  border-top:1px solid var(--rule);padding-top:8px}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:11px;color:var(--ink-2);margin:0 0 6px 34px}
+.legend span{display:flex;align-items:center;gap:5px}
+.legend i{width:11px;height:3px;border-radius:2px;display:block}
+.legend i.sq{height:9px;width:9px;border-radius:2px}
+.legend i.dash{background:repeating-linear-gradient(90deg,var(--ref) 0 3px,transparent 3px 6px);height:2px}
+svg{display:block;width:100%;height:auto}
+.note{background:#fff8e6;border:1px solid #f0dca8;border-radius:8px;padding:10px 13px;
+  font-size:12px;color:#6b5415;line-height:1.55;margin:16px 0 0}
+text{font-family:inherit}
+</style>
+</head>
+<body>
+<div class="mast"><h1>Verification panels</h1>
+  <span class="sub">what the comprehensive run could show, in the app's own styling</span></div>
+<div class="wrap"><div class="grid" id="grid"></div>
+<div class="note"><b>Green panels are your real numbers</b>, computed from
+<code>.gauge-eval-full</code> just now — 238,396 forecast–observation pairs over 90 init
+dates for the rank histogram, 21,000 events for the per-lead panels. <b>Amber panels are
+drawn from plausible synthetic values</b>: they need the non-event days you have not
+fetched, so their shape is illustrative and their numbers are not yours.</div>
+</div>
+<script>
+const D = {"rank": [18834, 2034, 1394, 1074, 999, 900, 752, 792, 747, 720, 682, 660, 731, 656, 742, 728, 706, 694, 674, 768, 769, 776, 814, 857, 887, 849, 1008, 960, 1017, 1075, 1164, 1160, 1193, 1329, 1337, 1456, 1618, 1649, 1892, 2065, 2277, 2622, 2815, 3226, 3763, 4614, 5363, 6880, 9001, 13029, 21570, 104074], "pairs": 238396, "lead": {"0": [5.687, 6.054, 0.128, -0.3484], "1": [10.433, 11.614, 0.681, -0.0451], "2": [8.578, 10.214, 1.03, -0.065], "3": [12.074, 13.975, 1.317, -0.0162], "4": [9.665, 11.744, 1.434, -0.0412], "5": [13.284, 15.559, 1.511, -0.0184], "6": [10.43, 12.761, 1.531, -0.0489], "7": [13.924, 16.258, 1.536, -0.0354], "8": [9.834, 12.044, 1.469, -0.0787], "9": [8.718, 10.798, 1.386, -0.1243], "10": [13.829, 15.917, 1.358, -0.0712], "11": [9.694, 11.772, 1.358, -0.123], "12": [7.363, 9.232, 1.318, -0.1821], "13": [7.654, 9.525, 1.294, -0.1923], "14": [13.196, 15.072, 1.26, -0.0986]}, "rungs": [1, 3, 5, 7, 10, 14]};
+const CARDS = [];
+const S1="#2a78d6", S2="#eb6834", REF="#9aa3af", INK3="#7b88a1";
+
+function card(title, tag, q, how, svg, legend){
+  return `<div class="card"><h2>${title}<span class="tag ${tag[0]}">${tag[1]}</span></h2>
+    <div class="q">${q}</div>${legend||""}${svg}<div class="how">${how}</div></div>`;
+}
+function lg(items){
+  return `<div class="legend">${items.map(([c,l,k])=>
+    `<span><i class="${k||''}" style="${k==='dash'?'':'background:'+c}"></i>${l}</span>`).join("")}</div>`;
+}
+/* axis helpers -- every panel gets named axes and real tick values */
+function frame(w,h,pl,pr,pt,pb,xlab,ylab,xticks,yticks,X,Y){
+  let s=`<line x1="${pl}" y1="${h-pb}" x2="${w-pr}" y2="${h-pb}" stroke="#c3ccdc"/>`;
+  s+=`<line x1="${pl}" y1="${pt}" x2="${pl}" y2="${h-pb}" stroke="#c3ccdc"/>`;
+  for(const [v,l] of xticks) s+=`<text x="${X(v)}" y="${h-pb+13}" font-size="10" fill="${INK3}" text-anchor="middle">${l}</text>`;
+  for(const [v,l] of yticks) s+=`<text x="${pl-5}" y="${Y(v)+3}" font-size="10" fill="${INK3}" text-anchor="end">${l}</text>`;
+  s+=`<text x="${(pl+w-pr)/2}" y="${h-2}" font-size="10.5" fill="${INK3}" text-anchor="middle">${xlab}</text>`;
+  s+=`<text x="11" y="${(pt+h-pb)/2}" font-size="10.5" fill="${INK3}" text-anchor="middle" transform="rotate(-90 11 ${(pt+h-pb)/2})">${ylab}</text>`;
+  return s;
+}
+const W=430,H=250,PL=42,PR=12,PT=12,PB=30;
+
+/* ---- 1. rank histogram -- REAL --------------------------------------- */
+(() => {
+  const r=D.rank, n=D.pairs, m=r.length, uni=1/m;
+  const sh=r.map(v=>v/n), hi=Math.max(...sh);
+  const X=i=>PL+i*(W-PL-PR)/m, Y=v=>PT+(hi-v)*(H-PT-PB)/hi;
+  const bw=(W-PL-PR)/m-1;
+  let bars="";
+  r.forEach((v,i)=>{ const y=Y(v/n);
+    bars+=`<rect x="${X(i).toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}"
+      height="${(H-PB-y).toFixed(1)}" fill="${i===0||i===m-1?S2:S1}" rx="1"/>`; });
+  const svg=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Rank histogram">
+    ${frame(W,H,PL,PR,PT,PB,"rank of the observation among 51 members","share of cases",
+      [[0,"below all"],[13,"13"],[26,"26"],[39,"39"],[51,"above all"]].map(([v,l])=>[v,l]),
+      [[0,"0%"],[hi/2,(hi*50).toFixed(0)+"%"],[hi,(hi*100).toFixed(0)+"%"]],X,Y)}
+    ${bars}
+    <line x1="${PL}" y1="${Y(uni)}" x2="${W-PR}" y2="${Y(uni)}" stroke="${REF}" stroke-dasharray="4 3"/>
+    <text x="${PL+6}" y="${Y(uni)-5}" font-size="9.5" fill="${INK3}">uniform = 1.9%</text>
+  </svg>`;
+  CARDS.push(card("Rank histogram", ["real","your data"],
+    "Is the observation statistically indistinguishable from a member?",
+    "A calibrated ensemble gives a flat histogram at the dashed line. Yours puts <b>43.7% of observations above every member</b> and 7.9% below — only 48.4% land inside the ensemble, where 96.2% should. That is severe under-dispersion with a low centre, and it matches your peak-box figure of 45.8%. Hamill (2001): a flat histogram would not by itself prove reliability, and these samples are autocorrelated, so no significance test is implied.",
+    svg, lg([[S1,"interior ranks"],[S2,"observation outside the ensemble"],[REF,"uniform","dash"]])));
+})();
+
+/* ---- 2. CRPS by lead, decomposed -- REAL ------------------------------ */
+(() => {
+  const L=Object.keys(D.lead).map(Number).sort((a,b)=>a-b);
+  const mae=L.map(i=>D.lead[i][1]), sp=L.map(i=>D.lead[i][2]);
+  const hi=Math.max(...mae)*1.08;
+  const X=i=>PL+i*(W-PL-PR)/14, Y=v=>PT+(hi-v)*(H-PT-PB)/hi;
+  const path=a=>a.map((v,i)=>(i?"L":"M")+X(i).toFixed(1)+" "+Y(v).toFixed(1)).join(" ");
+  let dots="";
+  L.forEach(i=>{ const rung=D.rungs.includes(i);
+    dots+=`<circle cx="${X(i).toFixed(1)}" cy="${Y(mae[i]).toFixed(1)}" r="${rung?3.4:2}"
+      fill="${rung?S1:"#9ec5f4"}"/>`; });
+  const svg=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="CRPS components by lead">
+    ${frame(W,H,PL,PR,PT,PB,"lead day","m³/s",
+      [[0,"0"],[3,"3"],[6,"6"],[9,"9"],[12,"12"],[14,"14"]],
+      [[0,"0"],[hi/2,(hi/2).toFixed(0)],[hi,hi.toFixed(0)]],X,Y)}
+    <path d="${path(mae)}" fill="none" stroke="${S1}" stroke-width="2"/>
+    <path d="${path(sp)}" fill="none" stroke="${S2}" stroke-width="2"/>
+    ${dots}</svg>`;
+  CARDS.push(card("CRPS, split into its two terms", ["real","your data"],
+    "Is the score dominated by being wrong, or by being over-confident?",
+    "The upper line is the error term (mean absolute distance from the observation); the lower is the spread term. <b>Spread peaks at 1.54 against an error of 16</b> — the ensemble is roughly an order of magnitude narrower than its own error, the same story the rank histogram tells. Larger dots are ladder rungs: the saw-tooth is an artefact of which runs were fetched, not of the model, and it disappears on a complete grid. Hersbach (2000) splits this further into reliability and resolution.",
+    svg, lg([[S1,"error term (MAE)"],[S2,"spread term"]])));
+})();
+
+/* ---- 3. spread-skill -- REAL ------------------------------------------ */
+(() => {
+  const L=Object.keys(D.lead).map(Number).sort((a,b)=>a-b);
+  const pts=L.map(i=>[D.lead[i][2], D.lead[i][1], i]);
+  const hx=1.8, hy=Math.max(...pts.map(p=>p[1]))*1.08;
+  const X=v=>PL+v*(W-PL-PR)/hx, Y=v=>PT+(hy-v)*(H-PT-PB)/hy;
+  let dots="",lab="";
+  pts.forEach(([x,y,i])=>{ dots+=`<circle cx="${X(x).toFixed(1)}" cy="${Y(y).toFixed(1)}" r="3.6"
+      fill="${S1}" fill-opacity=".85"/>`;
+    if([1,7,14].includes(i)) lab+=`<text x="${X(x)+6}" y="${Y(y)+3}" font-size="9.5" fill="${INK3}">day ${i}</text>`;});
+  const diag=`M${X(0)} ${Y(0)} L${X(Math.min(hx,hy))} ${Y(Math.min(hx,hy))}`;
+  const svg=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Spread versus error">
+    ${frame(W,H,PL,PR,PT,PB,"ensemble spread (m³/s)","error of the ensemble (m³/s)",
+      [[0,"0"],[0.6,"0.6"],[1.2,"1.2"],[1.8,"1.8"]],
+      [[0,"0"],[hy/2,(hy/2).toFixed(0)],[hy,hy.toFixed(0)]],X,Y)}
+    <path d="${diag}" stroke="${REF}" stroke-dasharray="4 3" fill="none"/>
+    <text x="${X(1.0)}" y="${Y(1.0)-6}" font-size="9.5" fill="${INK3}">spread = error</text>
+    ${dots}${lab}</svg>`;
+  CARDS.push(card("Spread versus error", ["real","your data"],
+    "Does the ensemble widen when it is about to be wrong?",
+    "Each dot is one lead day. A well-dispersed ensemble sits on the dashed line. Yours sits <b>roughly ten times above it</b> at every lead — the spread carries almost no information about the error. Fortin et al. (2014) is the thing to follow when you compute this properly: average spread must be the square root of the mean ensemble variance, not the mean of the standard deviations.",
+    svg, lg([[S1,"one lead day"],[REF,"perfect dispersion","dash"]])));
+})();
+
+/* ---- 4. reliability -- MOCK ------------------------------------------- */
+(() => {
+  const p=[.05,.15,.25,.35,.45,.55,.65,.75,.85,.95];
+  const o=[.01,.04,.07,.11,.16,.22,.31,.42,.55,.71];      // illustrative: over-forecasting
+  const nn=[.30,.19,.13,.09,.07,.06,.05,.05,.04,.02];
+  const X=v=>PL+v*(W-PL-PR), Y=v=>PT+(1-v)*(H-PT-PB);
+  const path=o.map((v,i)=>(i?"L":"M")+X(p[i]).toFixed(1)+" "+Y(v).toFixed(1)).join(" ");
+  let dots=o.map((v,i)=>`<circle cx="${X(p[i]).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="3.4" fill="${S1}"/>`).join("");
+  let inset=nn.map((v,i)=>`<rect x="${(W-PR-92+i*8.6).toFixed(1)}" y="${(PT+52-v*44).toFixed(1)}"
+      width="7" height="${(v*44).toFixed(1)}" fill="${S2}" fill-opacity=".55" rx="1"/>`).join("");
+  const svg=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Reliability diagram">
+    ${frame(W,H,PL,PR,PT,PB,"forecast probability","observed frequency",
+      [[0,"0"],[.25,"0.25"],[.5,"0.5"],[.75,"0.75"],[1,"1"]],
+      [[0,"0"],[.5,"0.5"],[1,"1"]],X,Y)}
+    <path d="M${X(0)} ${Y(0)} L${X(1)} ${Y(1)}" stroke="${REF}" stroke-dasharray="4 3" fill="none"/>
+    <path d="${path}" fill="none" stroke="${S1}" stroke-width="2"/>${dots}
+    <text x="${W-PR-92}" y="${PT+8}" font-size="9" fill="${INK3}">sharpness</text>${inset}</svg>`;
+  CARDS.push(card("Reliability diagram", ["mock","needs non-events"],
+    "When you say 40%, does it happen 40% of the time?",
+    "Points below the diagonal mean over-forecasting — the event happens less often than claimed. The inset counts how many forecasts fall in each probability bin (sharpness): a useful system puts mass at the ends, not all in the middle. <b>You cannot build this today.</b> Every window in the event run is one where the river flooded, so observed frequency is 1 everywhere and the curve is a single point. The low-probability bins exist only in the days nothing happened.",
+    svg, lg([[S1,"observed frequency"],[REF,"perfect reliability","dash"],[S2,"forecasts per bin"]])));
+})();
+
+/* ---- 5. ROC -- MOCK --------------------------------------------------- */
+(() => {
+  const far=[0,.02,.05,.10,.18,.30,.45,.62,.80,1], pod=[0,.14,.26,.40,.55,.70,.82,.90,.96,1];
+  const X=v=>PL+v*(W-PL-PR), Y=v=>PT+(1-v)*(H-PT-PB);
+  const path=pod.map((v,i)=>(i?"L":"M")+X(far[i]).toFixed(1)+" "+Y(v).toFixed(1)).join(" ");
+  const dots=pod.map((v,i)=>`<circle cx="${X(far[i]).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="2.8" fill="${S1}"/>`).join("");
+  const svg=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="ROC curve">
+    ${frame(W,H,PL,PR,PT,PB,"false alarm rate","hit rate (POD)",
+      [[0,"0"],[.25,"0.25"],[.5,"0.5"],[.75,"0.75"],[1,"1"]],
+      [[0,"0"],[.5,"0.5"],[1,"1"]],X,Y)}
+    <path d="M${X(0)} ${Y(0)} L${X(1)} ${Y(1)}" stroke="${REF}" stroke-dasharray="4 3" fill="none"/>
+    <path d="${path}" fill="none" stroke="${S1}" stroke-width="2"/>${dots}
+    <text x="${X(.52)}" y="${Y(.30)}" font-size="10" fill="${INK3}">AUC = 0.79</text></svg>`;
+  CARDS.push(card("ROC curve", ["mock","needs non-events"],
+    "Can the forecast tell flood days from quiet days at all?",
+    "Each point is one probability threshold for issuing a warning; sweeping the threshold traces the curve. The diagonal is a coin toss, and the area underneath summarises discrimination independently of whether the probabilities are calibrated. <b>The x-axis is false alarm rate</b>, which is computed entirely from days with no flood — so like reliability, this needs the half of the record your event run excludes.",
+    svg, lg([[S1,"warning threshold swept"],[REF,"no skill","dash"]])));
+})();
+
+/* ---- 6. threshold-weighted CRPS -- MOCK ------------------------------- */
+(() => {
+  const rp=[0,1,2,3,4,5], lab=["all days","RP1","RP2","RP5","RP10","RP25"];
+  const fc=[1.00,.84,.62,.41,.26,.14], cl=[1.00,.92,.80,.66,.52,.38];
+  const X=i=>PL+i*(W-PL-PR)/5, Y=v=>PT+(1-v)*(H-PT-PB);
+  const p=a=>a.map((v,i)=>(i?"L":"M")+X(i).toFixed(1)+" "+Y(v).toFixed(1)).join(" ");
+  const svg=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Threshold-weighted CRPS">
+    ${frame(W,H,PL,PR,PT,PB,"weighting threshold","score, relative to all days",
+      rp.map((v,i)=>[v,lab[i]]), [[0,"0"],[.5,"0.5"],[1,"1"]],X,Y)}
+    <path d="${p(cl)}" fill="none" stroke="${S2}" stroke-width="2"/>
+    <path d="${p(fc)}" fill="none" stroke="${S1}" stroke-width="2"/>
+    ${fc.map((v,i)=>`<circle cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="3" fill="${S1}"/>`).join("")}
+    ${cl.map((v,i)=>`<circle cx="${X(i).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="3" fill="${S2}"/>`).join("")}
+  </svg>`;
+  CARDS.push(card("Threshold-weighted CRPS", ["mock","shape only"],
+    "How does skill change as you weight the score toward the tail?",
+    "Computed by censoring both the members and the observation at the threshold — <code>max(x, τ)</code> — then taking the ordinary CRPS, so it reuses the code you already have. It lets you score <b>every day</b> while still asking a flood question, instead of choosing between the two. Gneiting &amp; Ranjan (2011) show a naive weight multiplied onto a score is improper and rewards hedging, which is why the censoring construction matters.",
+    svg, lg([[S1,"forecast"],[S2,"climatology reference"]])));
+})();
+document.getElementById('grid').innerHTML = CARDS.join('');
+</script>
+</body></html>
