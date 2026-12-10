@@ -139,7 +139,15 @@ def main() -> None:
     else:
         con.execute("create or replace table strm as select null::bigint as river_id,"
                     " null::bigint as strm_order where false")
-        print(f"note: {MODEL_TABLE} absent -- no stream-order column")
+        # Named loudly, with the variable to set. Stream order is the strongest
+        # divider in the whole evaluation, so a map silently built without it
+        # looks like a finished map rather than a missing input -- and the only
+        # reason this used to find the file was a hard-coded path into one
+        # machine's home directory.
+        print(f"WARNING: no stream-order table at {MODEL_TABLE}\n"
+              f"         every strm_order will be null, and the layers that split\n"
+              f"         by river size will be empty. Set GAUGE_EVAL_MODEL_TABLE\n"
+              f"         to the v2 model table if you want them.")
 
     # ---- how complete is each record ---------------------------------------
     # Distinct UTC days with a reading, against the days the gauge's own span
