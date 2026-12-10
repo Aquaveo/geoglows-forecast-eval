@@ -337,6 +337,8 @@ code is **reused rather than reimplemented**. `score.ts` imports `src/lib`
 directly and is bundled by `rolldown` (already a dependency via vite) because
 Node's own type stripping cannot resolve src/lib's extensionless imports.
 
+**The event chain** — what `run.py` walks, in order.
+
 | file | stage | writes |
 |---|---|---|
 | `config.py` | — | nothing; all paths, constants and tunables |
@@ -350,6 +352,41 @@ Node's own type stripping cannot resolve src/lib's extensionless imports.
 | `score.ts` + `s5_score.py` | 5b | `scores.ndjson` |
 | `s6_rollup.py` | 6 | `rollup.parquet`, `rollup_by_lead.parquet` |
 | `s7_retro.py` | 7 | `retro_daily.npy`, `retro_reaches.parquet`, `retro_time.npy`, `retrospective.parquet` |
+| `s8_report.py` | 8 | nothing; reads `scores.ndjson` back in plain language |
+| `s9_gauge_map.py` | 9 | `gauge_map.parquet`, the one row per gauge the map reads |
+
+**The grid run** — every eligible gauge, every init date, rather than flood
+windows. It branches after stage 2 and has its own fetch plan.
+
+| file | stage | writes |
+|---|---|---|
+| `s3b_plan_all.py` | 3b | `fetch_plan.parquet` — **the same path stage 3 writes**, so planning a grid run overwrites the event plan |
+| `s4b_grid_inputs.py` | 4b | `gauges_grid.parquet`, `observed_grid.parquet`, `climatology_q.parquet` |
+| `s4c_model_rp.py` | 4c | `gauges_grid_model.parquet` — the MODEL's own return levels, the second reference distribution |
+| `s4d_fdc.py` | 4d | `fdc.parquet`, so panels can be drawn in percentiles not m³/s |
+| `s4e_model_climatology_q.py` | 4e | `model_climatology_q.parquet` — day-of-year percentile bands for the MODEL, the counterpart to stage 5c's gauge-side `climatology_q.parquet` |
+| `s5c_score_grid.py` | 5c | `scores_grid.parquet`, `reliability_grid.parquet`, `boxes_grid.parquet` |
+
+**The analysis stages.** Each answers one question the chain above cannot, and
+each writes a parquet a map layer or an overview card reads.
+
+| file | stage | writes |
+|---|---|---|
+| `s5d_peakbox.py` | 5d | `peakbox.parquet` — Zappa peak-box, each member's crest as a point in (time, magnitude) |
+| `s5d_rel_by_gauge.py` | 5d | `reliability_gauge.parquet` — reliability kept per gauge, not summed over them |
+| `s5e_crpss_retro.py` | 5e | `crpss_retro.parquet` — CRPS against the model's own retrospective, every day |
+| `s5f_series_distance.py` | 5f | `series_distance.parquet` — Ehret & Zehe, per member, the duration axis |
+| `s5g_crpss_retro_events.py` | 5g | `crpss_retro_events.parquet` — the same reference, flood windows |
+| `s5h_rps_timing_tolerance.py` | 5h | `rps_timing_tolerance.parquet` — what RPS's strict date pairing costs |
+| `s5i_hydrosos_rps.py` | 5i | `hydrosos_rps.parquet`, `hydrosos_joint.parquet`, `hydrosos_discrimination.parquet` |
+| `s7b_retro_extend.py` | 7b | `retro_extra_reaches.parquet` — the retrospective for reaches stage 7 never fetched |
+
+**Eleven of the stages above are not in `run.py`:** every analysis stage, plus
+`s4c_model_rp.py`, `s4d_fdc.py` and `s4e_model_climatology_q.py` from the grid
+run. They are run directly —
+`python s5f_series_distance.py` — and each one's module docstring is the real
+documentation for it: why it exists, what it is measuring and what it refuses
+to measure. Read that before reading the parquet.
 
 ## Eight things that are easy to get wrong
 

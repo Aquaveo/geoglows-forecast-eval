@@ -13,8 +13,8 @@ each one — then collapses that to one row per gauge for the map.
 | repository | scores | against |
 |---|---|---|
 | **geoglows-forecast-eval** (here) | the **forecast** archive, 2024-07-01 onward | floods in the gauge record |
-| [geoglows-historical-eval](../geoglows-historical-eval) | the **retrospective**, 1940 onward | the whole paired daily record |
-| geoglows-evax | one reach, one event, in the browser | an uploaded gauge CSV |
+| [geoglows-historical-eval](https://github.com/Aquaveo/geoglows-historical-eval) | the **retrospective**, 1940 onward | the whole paired daily record |
+| [geoglows-evax](https://github.com/Aquaveo/geoglows-evax) | one reach, one event, in the browser | an uploaded gauge CSV |
 
 The third is the app this grew out of, and still depends on. **The app is the
 source of truth for metric code** — but which stages honour that differs, and
@@ -59,10 +59,20 @@ python run.py serve-map       # then open http://localhost:8766
 [`docs/running.md`](docs/running.md) is the full guide — what each stage costs,
 what it writes, and the eight things that are easy to get wrong.
 
+**`run.py` is not the whole pipeline.** Eleven stages sit outside it and
+are run directly — `python s5f_series_distance.py` — because each answers one
+question rather than feeding the next stage. Eight of them are the analysis
+stages the peak-box, Series Distance, retrospective-CRPSS, HydroSOS and
+per-gauge reliability layers rest on, so a map built from `run.py` alone will
+have those layers empty; the other three, `s4c_model_rp.py`, `s4d_fdc.py` and
+`s4e_model_climatology_q.py`, belong to the grid run. The stage
+tables in `docs/running.md` list all of them, and each script's module docstring
+is the real documentation for what it measures.
+
 The map needs no scored run: with no `scores.ndjson` it draws the gauge layers
 alone, so `gauge-map` and `serve-map` are useful before the first fetch.
 
-## Three things to know before quoting a number
+## Four things to know before quoting a number
 
 **Nothing here scores a forecast outside a flood window.** The fetch plan is
 built from the event inventory, so no forecast data exists for any other day —
