@@ -176,8 +176,30 @@ def _rp_expr(rp: float, mu: str = "mu", sd: str = "sd") -> str:
     """Gumbel Type-I by method of moments -- character for character what
     s1_inventory uses, so a threshold here and a threshold there are the same
     number. Copied rather than imported because importing stage 1 would pull in
-    the whole event inventory for six columns."""
-    return f"-ln(-ln(1-1/{rp}))*{sd}*0.7797 + {mu} - 0.45*{sd}"
+    the whole event inventory for six columns.
+
+A level at or below zero is NULL, not clamped and not kept.
+
+    Gumbel is unbounded below, so the fit can place a return level under the
+    physical floor. Only the 2-year level realistically can: its sigma
+    coefficient is negative (0.7797*y_2 - 0.45 = -0.1642), so Q2 FALLS as the
+    fitted spread grows, and it takes a long record of an intermittent river to
+    get there.
+
+    Keeping the negative number is the dangerous outcome here, worse than in
+    the app. Every event in this pipeline is an excursion above rp2, so a
+    negative rp2 makes `discharge > rp2` true for every reading the gauge ever
+    took: the whole record becomes one flood. NULL makes the comparison NULL,
+    the gauge yields no events, and the CASE ladder that classifies an event by
+    return period falls through instead of matching.
+
+    Mirrors `returnPeriodsFromSeries` in src/lib/gumbel.ts, which omits the key
+    rather than clamping, for the same reason. gumbel.ts is NOT vendored, so
+    vendor/sync.sh cannot catch a divergence here -- this comment is the only
+    thing holding the two together.
+    """
+    q = f"-ln(-ln(1-1/{rp}))*{sd}*0.7797 + {mu} - 0.45*{sd}"
+    return f"case when ({q}) > 0 then ({q}) end"
 
 
 def write_gauge_fits(threads: int) -> None:
