@@ -1819,7 +1819,7 @@ the 51 members already spread apart on day 0.
 
 The apparent day-0 spread is the daily aggregation. `s5_assemble.daily()` takes
 the median of the 8 sub-daily steps covering hours 0-21, by which time the members
-have diverged. On gauge 308000952, init 2026-02-02, every member starts at exactly
+have diverged. On one gauge's reach, init 2026-02-02, every member starts at exactly
 1.901338458 m3/s; by hour 9 they span 23.7x, and the daily median reports day 0 as
 0.225 to 1.809 — an 8x spread that is an artefact of the summary, not of the
 ensemble.

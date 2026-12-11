@@ -1675,9 +1675,9 @@ function boxPanel(d, mode){
    own retrospective and the observation inside the gauge's record, which is
    the plot-level twin of the split Brier threshold. Ranking the model's
    discharge inside the GAUGE's distribution charges the forecast for the
-   reach-level offset before the weather is considered -- at gid 353000015 that
-   offset alone moves the median forecast from the 93rd percentile to the 62nd,
-   against an observed 52nd. Gauges with no retrospective fall back per gauge. */
+   reach-level offset before the weather is considered -- at one gauge checked,
+   that offset alone was most of the gap between the median forecast and the
+   observation. Gauges with no retrospective fall back per gauge. */
 var BX_MODE = "model";
 var BX_DATA = null;
 function bxMode(m){
@@ -3677,9 +3677,8 @@ function nearest(mx, my){
   /* Gauges share coordinates. 6,992 visible pairs coincide exactly, and 931
      hollow gauges sit on the very pixel of a coloured one. The scan above keeps
      the FIRST row at the minimum distance, so a tie was settled by row index:
-     on the Mekong three gauges share (100.1, 20.27) and the one at row 5,306
-     took every click, while the only scored one, at row 74,242, could not be
-     selected at all. Valued marks are painted OVER hollow ones, so the dot
+     at one site three gauges share a coordinate, the first in row order took
+     every click, and the only scored one could not be selected at all. Valued marks are painted OVER hollow ones, so the dot
      under the cursor was precisely the gauge the click would not return.
 
      So promote a valued gauge that overlaps the winner. The radius is the drawn
