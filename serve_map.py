@@ -529,6 +529,7 @@ def gauge_boxes(gid: int) -> dict:
 # 1,917,252 forecast-observation pairs into 1,917,000 -- fine for a score,
 # wrong for the sample size the reader uses to judge it.
 COUNTS = {"gauges", "pairs", "n", "events", "bss_n", "flooded", "rpss_trivial",
+          "rpss_noref", "rpss_scored_dry",
           "lead", "n_ref", "rps_n", "runs", "rp", "d", "gauges_limb"}
 
 
@@ -700,7 +701,15 @@ def overview() -> dict:
                  sum(bs_rp2)/nullif(sum(bs_n_rp2),0)     as bs,
                  sum(bs_sumo_rp2)/nullif(sum(bs_n_rp2),0) as base,
                  sum(bs_sumo_rp2)                        as ev,
-                 sum(rps) = 0                            as rps0
+                 sum(rps) = 0                            as rps0,
+                 -- A QUIET GAUGE IS EXCLUDED, NOT SCORED 1.0. Where the river
+                 -- never approaches its own RP2, climatology's bands are as
+                 -- empty as the forecast's, so rps_ref is 0 as well and the
+                 -- score is 0/0 -- null, and out of every median. The page
+                 -- used to say these gauges scored a perfect 1.0 and sat above
+                 -- the median; measured, 9,062 of them have no reference at
+                 -- all and exactly 5 score 1.0.
+                 coalesce(sum(rps_ref), 0) = 0           as noref
           from {f} group by gid)
         select count(*)                                   as gauges,
                sum(n)                                     as pairs,
@@ -725,6 +734,8 @@ def overview() -> dict:
                -- for admitting any chance of a flood on a river that had none.
                -- The honest figure is conditioned on a gauge that flooded.
                count(case when rps0 then 1 end)                   as rpss_trivial,
+               count(case when noref then 1 end)                  as rpss_noref,
+               count(case when not noref and ev = 0 then 1 end)   as rpss_scored_dry,
                count(case when ev > 0 then 1 end)                 as flooded,
                median(case when ev > 0 then rpss end)             as rpss_med_flooded,
                median(case when ev > 0 then crpss end)            as crpss_med_flooded

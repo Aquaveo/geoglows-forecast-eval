@@ -1325,11 +1325,56 @@ async function showGauge(i){
       const bins = (g.rel_gauge.split["2"] || {}).all || [];
       const d = decomp(bins);
       if (d && d.n){
-        const THIN = 10;          // below this a bin is a handful of cases
+        // A frequency needs cases behind it. THIN is the point below which a bin
+        // is a handful of outcomes rather than a rate; READABLE is how many bins
+        // must clear it before a line through them is a curve rather than a
+        // join-the-dots. Two points is a segment, so three. On this archive 3,115
+        // of 13,344 scored gauges pass -- the median gauge has ONE RP2 event-day
+        // per lead, so most cannot support the chart and should not imply they do.
+        const THIN = 10;
+        const READABLE = 3;
+        const readable = bins.filter(b => (b[0] || 0) >= THIN).length;
+        const above0 = bins.slice(1).reduce((a, b) => a + (b[0] || 0), 0);
+        if (readable < READABLE){
+          // Suppress the shape, keep every number. The counts are facts; the
+          // curve would not be, and the eye reads shape before it reads a tooltip.
+          const rows = bins.map(b => ({n: b[0] || 0, e: b[1] || 0,
+                                       p: b[0] ? b[2] / b[0] : 0}))
+            .filter(r => r.n > 0)
+            .map(r => `<tr style="border-top:1px solid #eef1f6">
+              <td style="padding:3px 0">${(r.p * 100).toFixed(0)}%</td>
+              <td style="text-align:right">${r.n.toLocaleString()}</td>
+              <td style="text-align:right">${r.e.toLocaleString()}</td>
+              <td style="text-align:right;color:${r.n >= THIN ? "#2e7d4f" : "#b45309"}">
+                ${r.n >= THIN ? "yes" : "no"}</td></tr>`).join("");
+          html += `<div style="margin-top:14px"><h3>Reliability, this gauge</h3>
+            <div style="border:1px dashed #c3ccdc;border-radius:6px;padding:14px;
+                        background:#fbfcfe">
+              <div style="font-weight:600;margin-bottom:8px">Not enough record to draw
+                a curve.</div>
+              <div class="sparkcap" style="margin:0">
+                ${d.n.toLocaleString()} forecasts and ${d.events.toLocaleString()} RP2
+                event&ndash;days, but only ${above0.toLocaleString()}
+                forecast${above0 === 1 ? "" : "s"} ever carried a non-zero probability.
+                ${readable === 1 ? "Just one bin has" : `Only ${readable} bins have`}
+                the ${THIN}+ cases needed to read a frequency from, and a curve needs
+                ${READABLE}.</div>
+              <table style="width:100%;font-size:11px;margin-top:12px;
+                            border-collapse:collapse;color:#51607a">
+                <tr style="color:#7b88a1;font-size:10px">
+                  <td style="padding:3px 0">said</td>
+                  <td style="text-align:right">forecasts</td>
+                  <td style="text-align:right">floods</td>
+                  <td style="text-align:right">readable</td></tr>${rows}</table>
+              <div class="sparkcap" style="margin-top:10px">RP2, members against the
+                MODEL's return level, pooled over every lead. The bins are listed because
+                the counts are facts; the curve is withheld because its shape would rest
+                on single cases. 3,115 of 13,344 scored gauges clear the bar.</div>
+            </div></div>`;
+        } else {
         const W = 400, H = 300, pl = 54, pr = 16, pt = 14, pb = 44;
         const pts = bins.map(([n, e, sp]) => n ? {p: sp / n, o: e / n, n} : null)
                         .filter(Boolean);
-        const above0 = bins.slice(1).reduce((a, b) => a + (b[0] || 0), 0);
         // Zoom to the data. A per-gauge curve can reach 100% on two cases, so
         // the full square is usually the wrong frame -- but never zoom past
         // the base rate, which has to stay on the chart to be read against.
@@ -1387,6 +1432,7 @@ async function showGauge(i){
             BSS ${d.bss == null ? "—" : d.bss.toFixed(3)} against this gauge's own base
             rate — not the pooled BSS on the Summary tab, which is a different
             question.</div></div>`;
+        }
       }
     }
 
@@ -1781,27 +1827,12 @@ function cardSeriesDistance(){
       how high it got; neither question notices a flood that peaked plausibly
       and then ended two days early.</p>
 
-    <div class="warnbox"><b>The model under-floods; it almost never
-      over-floods.</b> ${pc(S.miss_dom)} of runs are miss-dominated against
-      ${pc(S.extra_dom)} false-flood-dominated. Occurrence on its own cannot
-      show this &mdash; a member three days short and one three days long score
-      identically &mdash; which is why the two exceedance counts are stored
-      beside it. The map layer <i>Under or over-flooding</i> is this number
-      per gauge.</div>
 
     <h4>Days above the 90th percentile, median over runs</h4>
     <div style="display:grid; grid-template-columns:150px minmax(0,1fr) 54px;
       gap:7px 12px; align-items:center; font-size:12px; margin-bottom:4px">
       ${bars}</div>
 
-    <div class="warnbox"><b>Amplitude and timing are conditioned; occurrence is
-      not.</b> ${pc(S.no_limb)} of all members never rise 4 percentile points
-      inside the flood window, so they have no limb to match and are excluded
-      from the two columns below &mdash;
-      ${(S.gauges_limb || 0).toLocaleString()} of the
-      ${(S.gauges || 0).toLocaleString()} gauges carry them. That exclusion
-      <i>is</i> the occurrence failure, so it is stated rather than filtered
-      quietly away.</div>
 
     <table><thead><tr>
       <th>Matched sample, ${(S.n || 0).toLocaleString()} runs</th>
@@ -1825,15 +1856,6 @@ function cardSeriesDistance(){
         <td class="num">—</td><td class="num">—</td></tr>
       </tbody></table>
 
-    <div class="warnbox"><b>Read the retrospective column, and do not read the
-      line's timing as skill.</b> With essentially perfect rainfall the model
-      ${S.r_amp && S.m_amp ? `cuts the amplitude distance from ${x2(S.m_amp)} to
-      ${x2(S.r_amp)}` : "cuts the amplitude distance"} and reduces occurrence
-      disagreement, but its timing is unchanged. Size error is largely the
-      forecast's; timing error is structural. The collapsed line scores
-      marginally better on timing than the average member for a reason that is
-      not skill: its peak sits near the centre of the 51 member peak times, so
-      it beats the mean member by construction.</div>
   </div>`;
 }
 
@@ -2107,16 +2129,6 @@ function cardByLead(){
     <p class="cap">${sampleLine()} Every lead is scored from every init, so no
       lead is better sampled than another — each rests on about
       ${Math.round((OVW.head.pairs||0)/15).toLocaleString()} pairs.</p>
-    ${thin ? `<div class="warnbox"><b>Do not read the slope of these lines as
-      skill changing with lead.</b> Different leads score different <i>target
-      days</i>: lead 0 verifies near the init dates, lead 14 verifies two weeks
-      after them. On a short run those are different weather, and the confound
-      is larger than the lead effect — measured on this sample, holding the
-      target day fixed removed about 60% of the apparent improvement. The
-      reference moves with it: climatology, which knows nothing of any
-      forecast, falls by the same 14% across the axis. A lead effect can only
-      be read by comparing the same target day forecast from different
-      inits.</div>` : ""}
     <div class="ovwgrid">
       <div><h4>Skill against climatology</h4>${skill}
         <div class="sparkcap">Above the dashed line the forecast beats the gauge's own
@@ -2212,23 +2224,6 @@ function cardSpread(){
       could cover. Widening an ensemble whose centre is in the wrong place
       makes the ratio look better without making the forecast better, so the
       two are separated here before any dispersion verdict is read.</p>
-    ${(() => { const a = L[L.length-1]; return a && a.share_high_wet != null
-      ? `<div class="warnbox"><b>The offset points opposite ways in the two
-      regimes, and this chart pools them.</b> On quiet gauge-leads
-      ${(100*(a.share_high_dry ?? 0)).toFixed(0)}% of the offset runs
-      <i>high</i>; on gauge-leads that crossed RP2 only
-      ${(100*(a.share_high_wet ?? 0)).toFixed(0)}% does — the other
-      ${(100*(1-(a.share_high_wet ?? 0))).toFixed(0)}% runs <i>low</i>, by a
-      median of ${Math.abs(a.bias_med_wet ?? 0).toFixed(1)} m³/s. Squaring
-      throws the sign away, so the "systematic" share above is the size of the
-      offset and never its direction. 98% of the rows behind it are quiet
-      ones.</div>` : ""; })()}
-    <div class="warnbox">The sample bias is measured on
-      ${(OVW.sample||{}).inits || 6} init dates, and a bias estimated from few
-      cases is inflated by its own noise — E[bias&#770;²] = bias² + σ²/n. The
-      shares below use the corrected estimator (n·bias&#770;² − MSE)/(n−1),
-      floored at zero, which costs about 5 points against the raw figure. The
-      verdict is the same either way; this is the version that can be quoted.</div>
     <div class="ovwgrid">
       <div><h4>Which kind of error is it?</h4>${split}
         <div class="sparkcap">The two shares sum to 100% at every gauge, so they
@@ -2284,14 +2279,18 @@ function cardSpread(){
 function cardRpss(){
   const L = OVW.byLead, x = L.map(r => r.lead);
   const nWet = L.map(r => r.flooded || 0);
-  const triv = (OVW.head || {}).rpss_trivial;
   const all = (OVW.head || {}).gauges || 0;
   const last = nWet[nWet.length - 1], first = nWet[0] || 1;
 
   const line = chartLine({
-    title: "RPSS by lead day, gauges that flooded", x, xlab: "lead day",
+    title: "RPSS by lead day", x, xlab: "lead day",
     ylab: "RPSS", ref: 0, refName: "no skill vs climatology", dec: 3,
-    series: [{n: "median, gauges that flooded", v: L.map(r => r.rpss_med_wet)}]});
+    // BOTH LINES, because the box used to tell the reader to "read only the
+    // conditioned line" when only one was drawn -- advice about a choice that
+    // did not exist. Drawn together, the gap between them IS the conditioning
+    // effect, and at this resolution it is real: roughly half the deficit.
+    series: [{n: "median, gauges that flooded", v: L.map(r => r.rpss_med_wet)},
+             {n: "median, every gauge scored",  v: L.map(r => r.rpss_med)}]});
 
   const counts = chartBar({
     w: 400, h: 240, v: nWet, hi: Math.max(...nWet, 1),
@@ -2308,23 +2307,15 @@ function cardRpss(){
       below RP2, RP2–5, RP5–10, above RP10. Where CRPSS asks how far off the
       forecast was in cumecs, this asks whether it put its probability in the
       right band. It has its own card because it runs on its own sample.</p>
-    <div class="warnbox"><b>Read only the conditioned line.</b> On a gauge that
-      never floods every member sits in the bottom band every day, so its RPS is
-      <i>exactly</i> zero while climatology keeps a sliver of probability on the
-      upper bands — RPSS = 1 − 0/ref = 1, a perfect score on a river where
-      nothing happened.
-      ${triv ? `<b>${triv.toLocaleString()} of ${all.toLocaleString()} gauges
-      (${(100*triv/all).toFixed(0)}%)</b> score exactly 1.0 that way` :
-      `Roughly half the gauges score exactly 1.0 that way`}, and the
-      unconditional median sits inside that pile. The line below is the median
-      over gauges that actually crossed RP2.</div>
     <div class="ovwgrid">
       <div><h4>Skill against climatology</h4>${line}
         <div class="sparkcap">Above the dashed line the forecast beats the gauge's
-          own seasonal climatology at placing the flood in the right band. It sits
-          just below the line at every lead: on the gauges where the categories
-          were actually exercised, the forecast is marginally <i>worse</i> than
-          climatology, not better.</div></div>
+          own seasonal climatology at placing the flood in the right band.
+          <b>Both lines sit below it at every lead</b>: the forecast is
+          marginally <i>worse</i> than climatology, not better. Read the upper
+          line — gauges that actually crossed RP2 are the ones whose categories
+          were exercised. The gap to the lower line is what including every
+          scored gauge-lead costs, and it is about half the deficit again.</div></div>
       <div><h4>Gauges behind each point</h4>${counts}
         <div class="sparkcap">Each bar is how many gauges crossed RP2 at that lead
           and could therefore contribute. It falls from ${first.toLocaleString()}
@@ -2394,11 +2385,6 @@ function cardPeakHeight(){
     <p class="cap">${C.src} This card takes the <b>height</b> axis only; the
       timing axis is in the next section. ${(a.runs||0).toLocaleString()} runs
       over ${(C.P.gauges||0).toLocaleString()} gauges.</p>
-    <div class="warnbox"><b>${pc(a.above_all)} of observed peaks are above
-      <i>every one</i> of the 51 members.</b> That is a magnitude no member
-      reached at any point in the window, so no amount of timing tolerance
-      explains it — it is the cleanest amplitude result on this page, because
-      time has been factored out of it entirely.</div>
     <table><thead><tr><th>Peak height</th><th class="num">Value</th></tr></thead>
       <tbody>
       <tr><td>Ensemble covered it<div class="rowcap">the observed peak height fell
@@ -2498,18 +2484,6 @@ function cardPeakTiming(){
       peak at the <i>start</i> of its day; letting the whole observed day count
       is the looser reading, and both are given because which is right depends on
       whether the gauge value is an instant or a daily figure.</p>
-    <div class="warnbox"><b>A MAPTE on its own is a window width, not a result.</b>
-      These peaks are scored inside a flood window a few days wide, so a mean
-      absolute error of ${x2(a.mapte)} days has to be read against the
-      ${x2(a.mapte_ref)} days that drawing a peak time at random from the same
-      window would score. The ratio is the only transferable number here, and it
-      says the ensemble's timing is
-      ${a.mapte_skill != null ? `<b>${(100*a.mapte_skill).toFixed(0)}% better</b>`
-        : "somewhat better"} than knowing nothing about when.${a.mapte_line && a.mapte
-        ? ` The collapsed line scores ${x2(a.mapte_line)} days against the median
-        member's ${x2(a.mapte)} — flattening the ensemble costs timing accuracy as
-        well as peak height.` : ""} MAPTE is the metric Ehret &amp; Zehe (2011)
-      benchmark the Series Distance against, for exactly this reason.</div>
     <table><thead><tr><th>Peak timing</th><th class="num">Value</th></tr></thead>
       <tbody>
       <tr><td>Timing caught<div class="rowcap">observed peak time inside the members'
@@ -2542,20 +2516,6 @@ function cardPeakTiming(){
       <tr><td>Members peaking early</td><td class="num">${pc(a.mem_early)}</td></tr>
       <tr><td>Members peaking late</td><td class="num">${pc(a.mem_late)}</td></tr>`}
       </tbody></table>
-    <div class="warnbox"><b>The two "both axes" rows are scored on the DAY, not on an
-      instant.</b> The gauge is a daily series, so the day is the finest timing question
-      it can answer. Pinning the observation to 00:00 and asking whether the members'
-      peak-time range reaches back past it — the published test, and what the two
-      containment rows above still do — fails in one direction only: of the runs the
-      whole-day reading rescues, every one has the entire member range <i>after</i> the
-      stamp and not one before it. It also scored 1,632 runs as misses that had the
-      height contained and all 51 members on the correct day. Moving the axis to the day
-      lifts the hit from 44.7% to ${pc(a.hit)} and the inner box from 5.6% to
-      ${pc(a.iqr_hit)}.<br><br>The early/late split is the part no containment test can
-      give you: an ensemble reliably two days late and one scattered either side land in
-      the same bucket. Read it against the lead — the late share is flat near 41% at
-      every lead while the early share climbs, so lead time moves members out of the
-      right day and into "early", not into "late".</div>
     <div class="ovwgrid">
       <div><h4>Does timing containment improve the earlier the run starts?</h4>${byLead}
         <div class="sparkcap"><b>Timing caught</b> — the observed peak <i>instant</i>
@@ -2880,6 +2840,9 @@ function wireCrosshairs(root){
 
    Written out rather than linked because the audience for this map includes
    people who will never open the repository. */
+const mpc = (v, d=1) => v == null ? "\u2014" : (v * 100).toFixed(d) + "%";
+const mx2 = v => v == null ? "\u2014" : (+v).toFixed(2);
+
 const METRIC_DOCS = {
 
 crpss: {
@@ -2995,15 +2958,44 @@ rpss: {
     this model has. It also means an RPSS here is not comparable with one that
     put both sides on the gauge's ladder.</p>
     <h4>Why the unconditional version is not on the scorecard</h4>
-    <p>A gauge that never floods and never puts a member above RP2 scores
-    RPS = 0 and RPSS = 1 <b>by construction</b>. Two fifths of the network does
-    exactly that. Those gauges do not drag the median down — they sit above it
-    — but they make the distribution, its tails and its pooled counterpart a
-    description of the gauge network rather than of the forecast. Only the
-    version conditioned on gauges that actually flooded is shown. The same
-    caution applies to the <b>"RPSS, every day" map layer</b>, which is still
-    unconditioned.</p>`,
-  src: "Categories and sums in <code>s5c_score_grid.py</code>; the skill ratio in <code>serve_map.py</code>. The app's version is <code>src/lib/metrics/rps.ts</code>."
+    <p>On a river that never approaches its own RP2, every member sits in the
+    bottom band every day and RPS is exactly zero — but <b>so is the
+    reference</b>, because the gauge's own climatological bands are just as
+    empty. The score is 0/0, and the guard nulls it.</p>
+    <p>Measured on this run that is <b>9,062 of 22,395 gauges with no reference
+    at all</b>, excluded from every median on the page. Exactly 5 gauges score
+    1.0. An earlier version of this page said two fifths of the network scored a
+    perfect 1.0 and sat above the median: that was wrong about the mechanism and
+    about the count.</p>
+    <p>So <b>conditioning on flooded gauges barely does anything</b> —
+    −0.0369 unconditional against −0.0368 conditioned. The degenerate gauges
+    were already removed by the reference guard, and of the 13,333 that get a
+    score only 115 did not flood. Condition because it is the honest sample, not
+    because it rescues the number.</p>
+    <p>What conditioning does <b>not</b> fix is the per-day reference. Even on
+    gauges that flooded, climatology's RPS averages <b>0.006 per day</b> against
+    a possible 3: the bottom band is right on almost every day of the year and
+    the few flood days are swamped, so the skill score is a ratio of two
+    near-zero quantities. That is the argument for scoring status bands as well
+    — see <code>s5i_hydrosos_rps.py</code>, whose reference is a closed form
+    that cannot approach zero.</p>
+    <p>The same caution applies to the <b>"RPSS, every day" map layer</b>, which
+    is still unconditioned.</p>`,
+  src: "Categories and sums in <code>s5c_score_grid.py</code>; the skill ratio in <code>serve_map.py</code>. The app's version is <code>src/lib/metrics/rps.ts</code>.",
+  live(){
+    const h = OVW.head || {}; if (h.rpss_noref == null) return "";
+    const all = h.gauges || 0, nr = h.rpss_noref, dry = h.rpss_scored_dry;
+    return `<h4>Measured on this run</h4>
+    <p><b>${nr.toLocaleString()} of ${all.toLocaleString()} gauges
+    (${(100*nr/all).toFixed(0)}%) have no reference at all</b> and are out of
+    every median on this page \u2014 0/0, nulled by the guard, not scored 1.0.</p>
+    <p>Of the ${(all-nr).toLocaleString()} that do get a score, only
+    <b>${(dry||0).toLocaleString()}</b> never flooded. That is why the
+    conditioned and unconditional figures on the scorecard agree to four
+    decimals: they are nearly the same gauges. Per <i>lead</i> the gap is real
+    \u2014 a gauge can have a usable reference at one lead and none at another \u2014
+    which is why both lines are drawn on the lead chart.</p>`;
+  }
 },
 
 spread_ratio: {
@@ -3046,7 +3038,28 @@ spread_ratio: {
     <p>Both are drawn so the difference is visible rather than asserted. If you
     quote this metric, say which one you mean — they point in opposite
     directions.</p>`,
-  src: "Per-gauge sums of variance and squared error in <code>s5c_score_grid.py</code>; both ratios formed in the overview SQL in <code>serve_map.py</code>."
+  src: "Per-gauge sums of variance and squared error in <code>s5c_score_grid.py</code>; both ratios formed in the overview SQL in <code>serve_map.py</code>.",
+  live(){
+    const L = OVW.byLead || [], a = L[L.length-1]; if (!a) return "";
+    let h = `<h4>Measured on this run</h4>`;
+    if (a.share_high_wet != null){
+      h += `<p><b>The offset points opposite ways in the two regimes, and the
+      chart pools them.</b> On quiet gauge-leads ${mpc(a.share_high_dry, 0)} of
+      the offset runs <i>high</i>; on gauge-leads that crossed RP2 only
+      ${mpc(a.share_high_wet, 0)} does \u2014 the other
+      ${mpc(1-(a.share_high_wet ?? 0), 0)} runs <i>low</i>, by a median of
+      ${Math.abs(a.bias_med_wet ?? 0).toFixed(1)} m\u00b3/s. Squaring throws the
+      sign away, so the systematic <i>share</i> is the size of the offset and
+      never its direction. 98% of the rows behind it are quiet ones.</p>`;
+    }
+    h += `<p><b>The bias estimate is corrected for its own noise.</b> It rests on
+    ${(OVW.sample||{}).inits || 6} init dates, and a bias estimated from few
+    cases is inflated by its own scatter \u2014 E[bias\u0302\u00b2] = bias\u00b2 +
+    \u03c3\u00b2/n. The shares use (n\u00b7bias\u0302\u00b2 \u2212 MSE)/(n\u22121), floored at zero,
+    which costs about 5 points against the raw figure. The verdict is the same
+    either way; this is the version that can be quoted.</p>`;
+    return h;
+  }
 },
 
 bss: {
@@ -3134,7 +3147,20 @@ peak_height: {
     members</b> in a large share of events. That is an amplitude failure, and
     it survives every timing control we applied — it is not an artefact of
     comparing at the wrong moment.</p>`,
-  src: "<code>s5d_peakbox.py</code>, per gauge, event and init; served through <code>/api/peakbox</code>."
+  src: "<code>s5d_peakbox.py</code>, per gauge, event and init; served through <code>/api/peakbox</code>.",
+  live(){
+    const a = (OVW.peakbox || {}).all || OVW.peakbox; if (!a || a.above_all == null) return "";
+    return `<h4>Measured on this run</h4>
+    <p><b>${mpc(a.above_all)} of observed peaks are above <i>every one</i> of the
+    51 members.</b> That is a magnitude no member reached at any point in the
+    window, so no amount of timing tolerance explains it. It is the cleanest
+    amplitude result on this page, because time has been factored out of it
+    entirely.</p>
+    <p>The three containment outcomes are one partition and sum to 100%:
+    the ensemble covered the peak ${mpc(a.height_in)} of the time, every member
+    was too low ${mpc(a.above_all)}, and every member was too high
+    ${mpc(a.below_all)}.</p>`;
+  }
 },
 
 peak_timing: {
@@ -3157,7 +3183,36 @@ peak_timing: {
     <p>Timing is also <b>not</b> the cause of the low centre: widening the
     verification window to ±2 days recovers only about 3.7 points. The failure
     this evaluation keeps finding is amplitude, not phase.</p>`,
-  src: "<code>s5d_peakbox.py</code> for the percentiles; the per-run MAPTE layer is built in <code>s9_gauge_map.py</code>."
+  src: "<code>s5d_peakbox.py</code> for the percentiles; the per-run MAPTE layer is built in <code>s9_gauge_map.py</code>.",
+  live(){
+    const a = (OVW.peakbox || {}).all || OVW.peakbox; if (!a || a.mapte == null) return "";
+    return `<h4>Measured on this run</h4>
+    <p><b>A MAPTE on its own is a window width, not a result.</b> These peaks are
+    scored inside a flood window a few days wide, so a mean absolute error of
+    ${mx2(a.mapte)} days has to be read against the ${mx2(a.mapte_ref)} days that
+    drawing a peak time at random from the same window would score. The ratio is
+    the only transferable number: the ensemble's timing is
+    ${a.mapte_skill != null ? `<b>${(100*a.mapte_skill).toFixed(0)}% better</b>`
+      : "somewhat better"} than knowing nothing about when. MAPTE is what Ehret
+    &amp; Zehe (2011) benchmark the Series Distance against, for this reason.</p>
+    ${a.mapte_line && a.mapte ? `<p>The collapsed line scores
+    ${mx2(a.mapte_line)} days against the median member's ${mx2(a.mapte)} \u2014
+    flattening the ensemble costs timing accuracy as well as peak height.</p>` : ""}
+    <p><b>The "both axes" rows are scored on the DAY, not on an instant.</b> The
+    gauge is a daily series, so the day is the finest timing question it can
+    answer. Pinning the observation to 00:00 and asking whether the members'
+    peak-time range reaches back past it \u2014 the published test \u2014 fails in one
+    direction only: of the runs the whole-day reading rescues, every one has the
+    entire member range <i>after</i> the stamp and not one before it. It also
+    scored 1,632 runs as misses that had the height contained and all 51 members
+    on the correct day. Moving the axis to the day lifts the hit rate from 44.7%
+    to ${mpc(a.hit)} and the inner box from 5.6% to ${mpc(a.iqr_hit)}.</p>
+    <p>The early/late split is the part no containment test can give you: an
+    ensemble reliably two days late and one scattered either side land in the
+    same bucket. Read it against the lead \u2014 the late share is flat near 41% at
+    every lead while the early share climbs, so lead time moves members out of
+    the right day and into "early", not into "late".</p>`;
+  }
 },
 
 series_distance: {
@@ -3184,7 +3239,31 @@ series_distance: {
     per member rather than on a collapsed line, the amplitude term grows and
     the timing term does not — the same conclusion the peak-box reaches by a
     different route.</p>`,
-  src: "<code>s5f_series_distance.py</code>, after Ehret &amp; Zehe (2011)."
+  src: "<code>s5f_series_distance.py</code>, after Ehret &amp; Zehe (2011).",
+  live(){
+    const S = OVW.seriesDistance; if (!S) return "";
+    return `<h4>Measured on this run</h4>
+    <p><b>The model under-floods; it almost never over-floods.</b>
+    ${mpc(S.miss_dom)} of runs are miss-dominated against ${mpc(S.extra_dom)}
+    false-flood-dominated. Occurrence on its own cannot show this \u2014 a member
+    three days short and one three days long score identically \u2014 which is why
+    the two exceedance counts are stored beside it. The <i>Under or
+    over-flooding</i> map layer is this number per gauge.</p>
+    <p><b>Amplitude and timing are conditioned; occurrence is not.</b>
+    ${mpc(S.no_limb)} of all members never rise 4 percentile points inside the
+    flood window, so they have no limb to match and are excluded from the
+    amplitude and timing columns \u2014 ${(S.gauges_limb||0).toLocaleString()} of
+    ${(S.gauges||0).toLocaleString()} gauges carry them. That exclusion <i>is</i>
+    the occurrence failure, so it is stated rather than filtered quietly away.</p>
+    ${S.r_amp && S.m_amp ? `<p><b>Read the retrospective column, and do not read
+    the line's timing as skill.</b> With essentially perfect rainfall the model
+    cuts the amplitude distance from ${mx2(S.m_amp)} to ${mx2(S.r_amp)} and
+    reduces occurrence disagreement, but its timing is unchanged. Size error is
+    largely the forecast's; timing error is structural. The collapsed line
+    scores marginally better on timing than the average member for a reason that
+    is not skill: its peak sits near the centre of the 51 member peak times, so
+    it beats the mean member by construction.</p>` : ""}`;
+  }
 },
 
 detection: {
@@ -3293,7 +3372,14 @@ function openMetricDoc(id){
   if (!d) return;
   $("mdlgTitle").textContent = d.n;
   $("mdlgOne").textContent = d.one;
-  $("mdlgBody").innerHTML = d.b +
+  let body = d.b;
+  if (typeof d.live === "function"){
+    let extra = "";
+    try { extra = d.live() || ""; }
+    catch (e) { console.warn("live section failed for", id, e); }
+    body += extra;
+  }
+  $("mdlgBody").innerHTML = body +
     `<div class="src"><b>Where it comes from.</b> ${d.src}</div>`;
   const dlg = $("mdlg");
   dlg.showModal();
