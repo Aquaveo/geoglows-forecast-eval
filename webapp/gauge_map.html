@@ -2531,10 +2531,17 @@ function cardPeakTiming(){
 
       <tr><td><b>Timing skill</b><div class="rowcap">1 − ${x2(a.mapte)} ÷
         ${x2(a.mapte_ref)}, where ${x2(a.mapte_ref)} d is what guessing a day at
-        random inside the same window scores. Zero is no better than guessing, one is
-        perfect — and this is the only timing number here that survives a change in
-        window width</div></td>
+        random inside the same window scores. The window is built from the
+        <b>observed</b> event, so both sides already know a flood happened and
+        roughly when — this is refinement inside a window, not detection. Read it
+        with the row below</div></td>
         <td class="num">${a.mapte_skill == null ? "—" : a.mapte_skill.toFixed(3)}</td></tr>
+      ${a.spread_over_window == null ? "" : `
+      <tr><td>How much of that window the members span<div class="rowcap">their full
+        peak-time range as a fraction of the window they were given. Near one means
+        the ensemble rules out almost nothing, and the skill above is a better
+        <i>centre</i> rather than a narrower answer</div></td>
+        <td class="num">${pc(a.spread_over_window)}</td></tr>`}
       ${a.mem_on_day == null ? "" : `
       <tr class="grp"><td colspan="2">Where did the individual members put it?
         <span>— share of all 51 × every run, not of runs</span></td></tr>
@@ -3263,6 +3270,25 @@ peak_timing: {
     partition every member-run and sum to 100%.</p>
     <p>The <i>MAPTE, per-run peak time error</i> map layer is the first
     distance number above, kept per gauge instead of pooled.</p>
+    <h4>Every timing score here is conditioned on the event</h4>
+    <p>The window is <code>max(start \u2212 2, init)</code> to
+    <code>min(end + 2, init + 14)</code>, where start and end come from the
+    <b>observed</b> flood. So the reference is not a rival forecast. It is
+    handed the two things an operational forecaster would most want \u2014 that a
+    flood happens at all, and roughly when \u2014 and asked only to pick the day.</p>
+    <p>That is not a flaw to be fixed: a peak-timing metric is undefined without
+    an observed peak to time. But it means <b>timing skill is not a measure of
+    forecast usefulness</b>. It answers "given that we already know a flood is
+    coming this week, how much better than a coin-toss is the ensemble at the
+    day". Whether the flood was seen at all is a different question, and it
+    lives in the occurrence, detection and Brier metrics, not here.</p>
+    <p>Measured, the conditioning does most of the work. The median window is
+    <b>5 days</b> and the members' own peak times span <b>4.75</b> of them \u2014
+    <b>94%</b>. The ensemble as a range rules out about <b>6%</b> of the window
+    it was given. The skill it does show comes from the member distribution
+    being better centred than uniform, not from it being narrower: the
+    inter-quartile range is 1.75 days, which is why the full-range containment
+    test passes 45.8% of the time and the inner-box version only 8.5%.</p>
     <h4>What to watch</h4>
     <p>Member peak times span about <b>4.75 days</b> within a single run, so a
     one-number timing error for an ensemble is a summary of a wide

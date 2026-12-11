@@ -897,6 +897,15 @@ TIMING
             1 - avg(d_time) / nullif(avg(d_time_ref), 0)   as mapte_skill,
             avg((d_time <= 1)::int)               as within1d,
             median((s_tmax - s_tmin)/24.0)        as tspread,
+            -- HOW MUCH OF THE GIVEN WINDOW DOES THE ENSEMBLE RULE OUT?
+            -- The timing window is built from the OBSERVED event start and
+            -- end, so every timing score on this page is handed "a flood
+            -- happens, and roughly when". This says what is left to answer:
+            -- the member range as a fraction of that window. Near one means
+            -- the ensemble spans almost everything it was given and the
+            -- timing skill is refinement inside a window, not detection.
+            median(case when winw > 0
+                        then ((s_tmax - s_tmin)/24.0) / winw end) as spread_over_window,
             median((s_t75  - s_t25 )/24.0)        as iqr_tspread,
             median(winw)                          as winw,
             median(s_qmed/nullif(obs_q,0))        as p50_ratio,
