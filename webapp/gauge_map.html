@@ -2027,7 +2027,8 @@ function cardScorecard(){
      "The same score restricted to gauges that exceeded RP2 at least once."],
     // The unconditional RPSS row is deliberately absent. It read +0.77, and
     // that number was a majority of gauges scoring exactly 1.0 by construction
-    // rather than a forecast doing well -- see the warnbox. A figure that has
+    // rather than a forecast doing well -- see the RPSS entry in METRIC_DOCS.
+    // A figure that has
     // to be printed next to "this number is degenerate" does not belong on a
     // scorecard: a reader who skims the table takes the number and leaves the
     // caveat behind. Only the conditioned version is shown.
@@ -2061,25 +2062,6 @@ function cardScorecard(){
       archive window: the scored forecasts span about
       ${((OVW.sample||{}).inits ? "five weeks" : "an unknown window")} of target
       days, not ${(OVW.meta_span || "the full two and a half years")}.</p>
-    <div class="warnbox"><b>Two numbers here reverse if you read only one column.</b>
-      <br><br><b>Pooling.</b> The pooled column sums raw scores across gauges, so one
-      river carrying a thousand cumecs outweighs a hundred small ones. It answers
-      "how much error is there in total". The median column answers "how does a
-      typical gauge do". They disagree by more than a point on CRPSS. Neither is
-      wrong; quoting one alone is.
-      <br><br><b>Why there is no unconditional RPSS row.</b>
-      ${(h.rpss_trivial||0).toLocaleString()} of ${(h.gauges||0).toLocaleString()}
-      gauges — ${((h.rpss_trivial/h.gauges)*100).toFixed(0)}% — never put a single
-      member above RP2 and never flooded, so their RPS is exactly zero and their
-      RPSS is 1 by construction. That is not skill: it is a climatology being
-      charged for admitting any chance of a flood on a river that had none.
-      They do not drag the median upward — they sit <i>above</i> it, and
-      conditioning barely moves it: ${num(h.rpss_med)} unconditional against
-      ${num(h.rpss_med_flooded)} on the gauges that flooded. The reason the row
-      is gone is the distribution, not the midpoint: two fifths of it is a
-      constant, so its spread, its tails and its pooled counterpart describe the
-      gauge network rather than the forecast. The same caution applies to the
-      "RPSS, every day" map layer, which is still unconditioned.</div>
     <table><thead><tr><th>Metric</th>
       <th>${mex("crps_pool", "Median gauge")}</th>
       <th>${mex("crps_pool", "Pooled")}</th>
@@ -2230,20 +2212,6 @@ function cardSpread(){
       could cover. Widening an ensemble whose centre is in the wrong place
       makes the ratio look better without making the forecast better, so the
       two are separated here before any dispersion verdict is read.</p>
-    <div class="warnbox"><b>This chart cannot tell timing spread from value
-      spread.</b> The spread it plots is the variance across the 51 members
-      <i>on one target day</i>, so members that agree about the size of a peak
-      but disagree about its day enter as if they disagreed about the size. On
-      this run that disagreement is large: at the median flood run the members'
-      own peak times span 4.75 days, and the pointwise line loses 34% of the
-      peak height to the smearing. Two measurements say the standing offset is
-      nonetheless not a timing artefact — sliding the forecast ±3 days against
-      the gauge removes none of it (and a reversed-series control gains just as
-      much from the slide), and comparing each member's own peak <i>height</i>
-      with the observed peak, time factored out entirely, still leaves 45.8% of
-      observed peaks above every member. Timing spread is real and it is not
-      what this offset is. The <b>peak box</b> is the panel that scores timing
-      and amplitude on separate axes.</div>
     ${(() => { const a = L[L.length-1]; return a && a.share_high_wet != null
       ? `<div class="warnbox"><b>The offset points opposite ways in the two
       regimes, and this chart pools them.</b> On quiet gauge-leads
@@ -2310,7 +2278,8 @@ function cardSpread(){
  * the chart to show it. The count panel beside it exists for that reason.
  *
  * The line is the median over gauges that crossed RP2 at least once. The
- * unconditional median is +0.77 and is an artefact -- see the warnbox.
+ * unconditional median is +0.77 and is an artefact -- see the RPSS entry in
+ * METRIC_DOCS, which the scorecard's own metric name opens.
  */
 function cardRpss(){
   const L = OVW.byLead, x = L.map(r => r.lead);
@@ -3031,7 +3000,9 @@ rpss: {
     exactly that. Those gauges do not drag the median down — they sit above it
     — but they make the distribution, its tails and its pooled counterpart a
     description of the gauge network rather than of the forecast. Only the
-    version conditioned on gauges that actually flooded is shown.</p>`,
+    version conditioned on gauges that actually flooded is shown. The same
+    caution applies to the <b>"RPSS, every day" map layer</b>, which is still
+    unconditioned.</p>`,
   src: "Categories and sums in <code>s5c_score_grid.py</code>; the skill ratio in <code>serve_map.py</code>. The app's version is <code>src/lib/metrics/rps.ts</code>."
 },
 
@@ -3050,6 +3021,21 @@ spread_ratio: {
     days before the square root. The variance uses the sample convention
     (dividing by m−1), and the error is that of the <b>ensemble mean</b>, not
     of the median.</p>
+    <h4>It cannot tell timing spread from value spread</h4>
+    <p>The spread in this ratio is the variance across the 51 members <i>on one
+    target day</i>. Members that agree about the size of a peak but disagree
+    about its day therefore enter as though they disagreed about the size.</p>
+    <p>On this run that disagreement is large: at the median flood run the
+    members' own peak times span <b>4.75 days</b>, and a pointwise line through
+    them loses <b>34% of the peak height</b> to the smearing.</p>
+    <p>Two measurements nonetheless say the standing offset is <b>not</b> a
+    timing artefact. Sliding the forecast \u00b13 days against the gauge removes
+    none of it \u2014 and a reversed-series control gains just as much from the
+    slide, so the slide itself is what is being measured. Comparing each
+    member's own peak <i>height</i> with the observed peak, time factored out
+    entirely, still leaves <b>45.8%</b> of observed peaks above every member.</p>
+    <p>Timing spread is real, and it is not what this offset is. The peak box
+    is the panel that scores timing and amplitude on separate axes.</p>
     <h4>The debiased version, and why it matters</h4>
     <p>Mean squared error decomposes into bias squared plus the variance of the
     error. At the median gauge, <b>bias² is 50.9% of it</b>. So a ratio below
