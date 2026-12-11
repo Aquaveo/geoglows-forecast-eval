@@ -5,12 +5,22 @@
 # it would just be a smaller sample. This waits anyway, because a number read
 # tomorrow morning should not quietly rest on half the archive. If the fetch
 # ends early the log says how many dates it actually had.
+#
+# Paths come from local.env beside this script, or from the environment:
+# GAUGE_EVAL_DB, GAUGE_EVAL_OUT, and GAUGE_EVAL_PY for the interpreter.
 set -uo pipefail
-cd /home/rhuber/development/geoglows-forecast-eval
-export GAUGE_EVAL_DB=/home/rhuber/development/geoglows-historical-eval/river-gauges-rebuilt-through-2026-10-23.duckdb
-export GAUGE_EVAL_OUT=/mnt/d/geoglows-forecast-eval/.gauge-eval-all
+cd "$(dirname "$0")"
+if [ -f ./local.env ]; then . ./local.env; fi
+
+export GAUGE_EVAL_DB=${GAUGE_EVAL_DB:-river-gauges.duckdb}
+export GAUGE_EVAL_OUT=${GAUGE_EVAL_OUT:-$PWD/.gauge-eval-all}
 export PYTHONUNBUFFERED=1
-PY=/home/rhuber/miniconda3/envs/geoglows-eval/bin/python
+PY=${GAUGE_EVAL_PY:-python}
+
+[ -d "$GAUGE_EVAL_OUT" ] || {
+  echo "GAUGE_EVAL_OUT=$GAUGE_EVAL_OUT does not exist. Set it in local.env." >&2
+  exit 1; }
+
 LOG="$GAUGE_EVAL_OUT/after_download.log"
 PID="${1:-}"
 EXPECT=229

@@ -72,6 +72,10 @@ failure looks like a missing file rather than a missing setting.
 | `GAUGE_EVAL_FORECAST_BASE` | the public S3 bucket | Forecast archive root, for pointing at reforecasts |
 | `GAUGE_EVAL_FORECAST_LIST` | that bucket's list endpoint | How the archive window is discovered |
 | `GAUGE_MAP_PORT` | `8766` | Port `serve-map` listens on |
+| `GAUGE_EVAL_EVENT_RUN` | `.gauge-eval-full` beside `run.py` | `start_map.sh` only: the event run it points `GAUGE_EVAL_OUT` at |
+| `GAUGE_EVAL_GRID_RUN` | `.gauge-eval-all` beside `run.py` | `start_map.sh` only: the every-day run the grid parquets are read from |
+| `GAUGE_EVAL_PEAKBOX_RUN` | `$GAUGE_EVAL_GRID_RUN/peakbox` | `start_map.sh` only: the directory holding `peakbox.parquet` |
+| `GAUGE_EVAL_PY` | `python` from `PATH` | The interpreter the three `run_*.sh` / `start_map.sh` wrappers exec |
 
 A real run is often spread across more than one directory — the grid run's
 outputs are large enough to want their own disk, and the event run's are not.
@@ -85,6 +89,22 @@ export GAUGE_EVAL_BOXES=/other/disk/grid-run/boxes_grid.parquet
 export GAUGE_EVAL_SD=/other/disk/grid-run/series_distance.parquet
 export GAUGE_EVAL_FDC=/other/disk/grid-run/fdc.parquet
 export GAUGE_EVAL_PEAKBOX=/other/disk/peakbox/peakbox.parquet
+```
+
+Rather than exporting those by hand every session, put them in a file called
+`local.env` beside `run.py`. The three shell wrappers — `start_map.sh`,
+`run_pass2.sh` and `run_after_download.sh` — source it if it exists and fall
+back to repo-relative defaults if it does not. It is gitignored, which is the
+point: this repository is public, so one machine's filesystem layout, and the
+username in it, should not be in it.
+
+```bash
+# local.env -- the := form means an explicit export still wins
+: "${GAUGE_EVAL_EVENT_RUN:=/path/to/event-run}"
+: "${GAUGE_EVAL_GRID_RUN:=/other/disk/grid-run}"
+: "${GAUGE_EVAL_PEAKBOX_RUN:=/other/disk/peakbox}"
+: "${GAUGE_EVAL_DB:=/path/to/river-gauges.duckdb}"
+: "${GAUGE_EVAL_PY:=/path/to/env/bin/python}"
 ```
 
 Nothing warns you when one of these is left at its default and the file is

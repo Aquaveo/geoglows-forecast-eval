@@ -13,16 +13,24 @@
 #
 # GAUGE_EVAL_OUT is the EVENT run, because gauge_map.parquet is built there and
 # it is the spine of the map. Everything scored on every day is in the grid run.
-# Machine paths are checked in deliberately: this repository is private and
-# never leaves the machine the data sits on.
+#
+# The roots come from the environment, not from this file. Put your own paths in
+# local.env beside this script -- untracked, so a machine's layout stays out of
+# the repository -- or export them yourself:
+#
+#   GAUGE_EVAL_EVENT_RUN    the event run, which holds gauge_map.parquet
+#   GAUGE_EVAL_GRID_RUN     the every-day run: boxes, fdc, the grid parquets
+#   GAUGE_EVAL_PEAKBOX_RUN  where peakbox.parquet sits
+#   GAUGE_EVAL_PY           the interpreter, when it is not the one on PATH
 set -euo pipefail
 
-EVENT_RUN=/home/rhuber/development/geoglows-evax/.gauge-eval-full
-GRID_RUN=/mnt/d/geoglows-forecast-eval/.gauge-eval-all
-PEAKBOX_RUN=/mnt/d/geoglows-forecast-eval/peakbox
-PY=/home/rhuber/miniconda3/envs/geoglows-eval/bin/python
-
 cd "$(dirname "$0")"
+if [ -f ./local.env ]; then . ./local.env; fi
+
+EVENT_RUN=${GAUGE_EVAL_EVENT_RUN:-$PWD/.gauge-eval-full}
+GRID_RUN=${GAUGE_EVAL_GRID_RUN:-$PWD/.gauge-eval-all}
+PEAKBOX_RUN=${GAUGE_EVAL_PEAKBOX_RUN:-$GRID_RUN/peakbox}
+PY=${GAUGE_EVAL_PY:-python}
 
 export GAUGE_EVAL_OUT="$EVENT_RUN"
 export GAUGE_EVAL_GRID_DIR="$GRID_RUN"

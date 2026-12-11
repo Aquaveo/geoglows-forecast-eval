@@ -259,6 +259,13 @@ td.num{font-variant-numeric:tabular-nums}
   font-variant-numeric:tabular-nums; line-height:1.6;
 }
 .chtip i{width:9px; height:9px; border-radius:2px; display:inline-block; margin-right:5px}
+tr.grp td{
+  padding-top:13px; padding-bottom:3px; border-bottom:0;
+  font-size:10.5px; text-transform:uppercase; letter-spacing:.5px;
+  color:var(--ink-2); font-weight:650;
+}
+tr.grp:first-child td{padding-top:2px}
+tr.grp td span{text-transform:none; letter-spacing:0; font-weight:400; color:var(--ink-3)}
 .rowcap{font-size:11px; color:var(--ink-3); line-height:1.4; margin-top:2px;
   font-weight:400; max-width:420px}
 details{margin-top:14px}
@@ -2486,35 +2493,59 @@ function cardPeakTiming(){
       whether the gauge value is an instant or a daily figure.</p>
     <table><thead><tr><th>Peak timing</th><th class="num">Value</th></tr></thead>
       <tbody>
-      <tr><td>Timing caught<div class="rowcap">observed peak time inside the members'
-        full range</div></td><td class="num">${pc(a.day_in)}</td></tr>
-      <tr><td>Timing caught, whole-day reading<div class="rowcap">the generous version
-        of the same test</div></td><td class="num">${pc(a.day_loose)}</td></tr>
-      <tr><td>Median timing error<div class="rowcap">median member's peak vs observed,
-        in days</div></td><td class="num">${x2(a.dtime)} d</td></tr>
-      <tr><td>Timing error within one day</td><td class="num">${pc(a.within1d)}</td></tr>
-      <tr><td><b>MAPTE</b><div class="rowcap">mean absolute peak time error</div></td>
-        <td class="num">${x2(a.mapte)} d</td></tr>
-      <tr><td>MAPTE, uniform-in-window reference<div class="rowcap">what "a flood is
-        coming in this window, no idea when" scores</div></td>
-        <td class="num">${x2(a.mapte_ref)} d</td></tr>
-      <tr><td><b>Timing skill</b><div class="rowcap">1 − MAPTE ÷ reference; 0 is no
-        better than guessing inside the window</div></td>
+      <tr class="grp"><td colspan="2">Did the ensemble bracket the right time?
+        <span>— yes/no, share of runs</span></td></tr>
+      <tr><td>The members straddle the observed peak time<div class="rowcap">the
+        earliest and the latest member peak fall either side of it, measured to the
+        <i>instant</i> — 00:00 on the observed day</div></td>
+        <td class="num">${pc(a.day_in)}</td></tr>
+      <tr><td>… counting anywhere in the observed day<div class="rowcap">the same
+        test, but the observed peak may sit anywhere in its 24 hours. The gauge
+        reports once a day, so this is the fairer reading of the two</div></td>
+        <td class="num">${pc(a.day_loose)}</td></tr>
+      <tr><td>… and the height too<div class="rowcap">the peak-box <i>hit</i>: at
+        least one member peaks on the observed day <b>and</b> the observed height is
+        inside the members' range. Both axes at once, so lower than either</div></td>
+        <td class="num">${pc(a.hit)}</td></tr>
+      <tr><td>… both, using only the middle half of members<div class="rowcap">the
+        25–75% box rather than the full range. The strictest test on this card, and
+        the one hardest to pass by luck</div></td>
+        <td class="num">${pc(a.iqr_hit)}</td></tr>
+
+      <tr class="grp"><td colspan="2">How far off was it?
+        <span>— in days, and what that is worth</span></td></tr>
+      <tr><td>Median member's peak, against the observed one<div class="rowcap">signed,
+        so a run that is early and a run that is late cancel. Read it as the standing
+        bias, not as the size of the error</div></td>
+        <td class="num">${x2(a.dtime)} d</td></tr>
+      <tr><td>… and how often that is within a day<div class="rowcap">share of runs
+        where the row above is at most one day either way</div></td>
+        <td class="num">${pc(a.within1d)}</td></tr>
+      <tr><td><b>MAPTE</b><div class="rowcap">mean <i>absolute</i> peak-time error over
+        every member and every run. Early and late no longer cancel, so this is always
+        the larger of the two</div></td><td class="num">${x2(a.mapte)} d</td></tr>
+      <tr><td>MAPTE of the collapsed line<div class="rowcap">the same for the pointwise
+        median hydrograph. <b>Worse</b> than the members: flattening the ensemble
+        costs timing as well as peak height</div></td>
+        <td class="num">${x2(a.mapte_line)} d</td></tr>
+
+      <tr><td><b>Timing skill</b><div class="rowcap">1 − ${x2(a.mapte)} ÷
+        ${x2(a.mapte_ref)}, where ${x2(a.mapte_ref)} d is what guessing a day at
+        random inside the same window scores. Zero is no better than guessing, one is
+        perfect — and this is the only timing number here that survives a change in
+        window width</div></td>
         <td class="num">${a.mapte_skill == null ? "—" : a.mapte_skill.toFixed(3)}</td></tr>
-      <tr><td>MAPTE, pointwise line<div class="rowcap">the collapsed line's own peak
-        time</div></td><td class="num">${x2(a.mapte_line)} d</td></tr>
-      <tr><td>Both axes caught<div class="rowcap">the peak box "hit" — height inside the
-        members' range <i>and</i> at least one member peaking on the observed
-        day</div></td><td class="num">${pc(a.hit)}</td></tr>
-      <tr><td>Both axes, inner box<div class="rowcap">the 25–75% box: the middle half of
-        members brackets the observed day, and the middle half of their peaks brackets
-        its height</div></td><td class="num">${pc(a.iqr_hit)}</td></tr>
       ${a.mem_on_day == null ? "" : `
-      <tr><td><b>Members on the observed day</b><div class="rowcap">of all 51 × every run,
-        the share whose own peak day is the observed one</div></td>
+      <tr class="grp"><td colspan="2">Where did the individual members put it?
+        <span>— share of all 51 × every run, not of runs</span></td></tr>
+      <tr><td><b>Peaked on the observed day</b><div class="rowcap">this member's own
+        peak day is the observed one</div></td>
         <td class="num">${pc(a.mem_on_day)}</td></tr>
-      <tr><td>Members peaking early</td><td class="num">${pc(a.mem_early)}</td></tr>
-      <tr><td>Members peaking late</td><td class="num">${pc(a.mem_late)}</td></tr>`}
+      <tr><td>Peaked early</td><td class="num">${pc(a.mem_early)}</td></tr>
+      <tr><td>Peaked late<div class="rowcap">these three partition every member-run and
+        sum to 100%. They are shares of 51 × every run, so they do not compare with
+        the shares of <i>runs</i> higher up</div></td>
+        <td class="num">${pc(a.mem_late)}</td></tr>`}
       </tbody></table>
     <div class="ovwgrid">
       <div><h4>Does timing containment improve the earlier the run starts?</h4>${byLead}
@@ -3176,6 +3207,62 @@ peak_timing: {
     hydrograph score.</p>
     <div class="math">MAPTE = mean | t<sub>peak,forecast</sub>
       − t<sub>peak,observed</sub> |</div>
+    <h4>Which timing number is which</h4>
+    <p>There are more than a dozen on this page and they are not variants of one
+    quantity. Three things vary: <b>what is scored</b> (each member, the
+    ensemble's range, or the collapsed line), <b>what counts as right</b>
+    (landing inside a range, or a distance in days), and <b>what it is a share
+    of</b> (runs, or member-runs).</p>
+    <p><b>Containment \u2014 did the range cover the right time?</b> A yes/no test,
+    reported as a share of runs.</p>
+    <ul>
+      <li><i>Timing caught</i> \u2014 the observed peak instant lies between the
+      earliest and latest member peak.</li>
+      <li><i>Timing caught, whole-day reading</i> \u2014 the same, but the observed
+      <i>day</i> counts rather than its 00:00 instant. Use this one if the gauge
+      is a daily figure; the strict reading fails in one direction only.</li>
+      <li><i>Both axes caught</i> \u2014 the peak box hit: height inside the members'
+      range <b>and</b> a member peaking on the observed day. Harder than either
+      axis alone.</li>
+      <li><i>Both axes, inner box</i> \u2014 the same with the middle half of
+      members instead of all of them. Much harder, and the honest one.</li>
+    </ul>
+    <p><b>Distance \u2014 how many days out?</b> In days, so it is comparable across
+    runs but says nothing about whether the error was tolerable.</p>
+    <ul>
+      <li><i>Median timing error</i> \u2014 the median member's peak against the
+      observed one, <b>signed</b>, so early and late cancel.</li>
+      <li><i>MAPTE</i> \u2014 mean <b>absolute</b> error over every member and run.
+      Early and late do not cancel, so it is always larger.</li>
+      <li><i>MAPTE, pointwise line</i> \u2014 the same for the collapsed line.
+      <b>It scores worse here than the members do</b> (1.42 d against 1.24 d):
+      flattening the ensemble costs timing accuracy as well as peak height.
+      Note this is the opposite of the Series Distance timing row below, where
+      the line comes out marginally <i>better</i> (1.00 against 1.08). Both are
+      right. Series Distance only scores runs where the line produced a matched
+      limb at all, and on those the line's peak sits near the centre of the 51
+      member peak times, so it beats the mean member by construction. MAPTE
+      scores every run, including the ones where collapsing destroyed the
+      peak.</li>
+      <li><i>Series Distance timing</i>, on the duration card \u2014 a different
+      quantity entirely: the offset on <b>matched limbs</b>, computed only where
+      a limb exists on both sides. It is a timing error conditioned on the flood
+      having been forecast at all.</li>
+    </ul>
+    <p><b>Skill \u2014 is that distance any good?</b> MAPTE alone is uninterpretable
+    because the window sets its scale; see below.</p>
+    <ul>
+      <li><i>MAPTE, uniform-in-window reference</i> \u2014 what guessing a day at
+      random inside the same window scores.</li>
+      <li><i>Timing skill</i> \u2014 1 \u2212 MAPTE \u00f7 that reference. The only
+      number here that transfers between windows of different width.</li>
+    </ul>
+    <p><b>Member distribution \u2014 where did the 51 actually land?</b> These are
+    shares of <b>member-runs</b>, not of runs, so they do not compare directly
+    with anything above. <i>On the observed day</i>, <i>early</i> and <i>late</i>
+    partition every member-run and sum to 100%.</p>
+    <p>The <i>MAPTE, per-run peak time error</i> map layer is the first
+    distance number above, kept per gauge instead of pooled.</p>
     <h4>What to watch</h4>
     <p>Member peak times span about <b>4.75 days</b> within a single run, so a
     one-number timing error for an ensemble is a summary of a wide
