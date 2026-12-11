@@ -379,9 +379,10 @@ each writes a parquet a map layer or an overview card reads.
 | `s5g_crpss_retro_events.py` | 5g | `crpss_retro_events.parquet` — the same reference, flood windows |
 | `s5h_rps_timing_tolerance.py` | 5h | `rps_timing_tolerance.parquet` — what RPS's strict date pairing costs |
 | `s5i_hydrosos_rps.py` | 5i | `hydrosos_rps.parquet`, `hydrosos_joint.parquet`, `hydrosos_discrimination.parquet` |
+| `s5j_resolution_split.py` | 5j | `resolution_split.parquet`, `resolution_split_gauge.parquet` — how much of the Brier resolution is the site rather than the forecast. Nothing reads these yet |
 | `s7b_retro_extend.py` | 7b | `retro_extra_reaches.parquet` — the retrospective for reaches stage 7 never fetched |
 
-**Eleven of the stages above are not in `run.py`:** every analysis stage, plus
+**Twelve of the stages above are not in `run.py`:** every analysis stage, plus
 `s4c_model_rp.py`, `s4d_fdc.py` and `s4e_model_climatology_q.py` from the grid
 run. They are run directly —
 `python s5f_series_distance.py` — and each one's module docstring is the real

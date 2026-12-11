@@ -61,6 +61,10 @@ PEAKBOX = Path(os.environ.get("GAUGE_EVAL_PEAKBOX",
                               str(C.OUT / "peakbox.parquet")))
 GRID_DIR = Path(os.environ.get("GAUGE_EVAL_GRID_DIR", str(BOXES.parent)))
 RELIABILITY = GRID_DIR / "reliability_grid.parquet"
+# The same bins with the gauge axis kept, written by s5d_rel_by_gauge.py.
+# Too big to ship in the opening payload (2.3M rows), and only ever wanted
+# one gauge at a time, so it is read per request like the rank histogram.
+RELIABILITY_GAUGE = GRID_DIR / "reliability_gauge.parquet"
 SCORES_GRID = GRID_DIR / "scores_grid.parquet"
 CRPSS_RETRO = GRID_DIR / "crpss_retro.parquet"
 # The flood-window twin of the above. This one IS a product of the event run,
@@ -674,6 +678,17 @@ def overview() -> dict:
         with per as (
           select gid,
                  sum(n) as n,
+                 -- THE RAW SCORE, IN CUMECS, NOT JUST THE SKILL RATIO.
+                 -- CRPSS says whether the forecast beat climatology; it cannot
+                 -- say whether either of them is any good in absolute terms, or
+                 -- how big the error is next to the river. These three carry
+                 -- that, and the relative one is the only one of the three that
+                 -- can be compared between a creek and a continental river.
+                 sum(crps)/nullif(sum(n),0)              as crps_abs,
+                 sum(crps_ref)/nullif(sum(n_ref),0)      as crps_ref_abs,
+                 case when sum(sum_obs) > 0
+                      then (sum(crps)/nullif(sum(n),0))
+                           / (sum(sum_obs)/nullif(sum(n),0)) end as crps_rel,
                  1 - sum(crps)/nullif(sum(crps_ref),0) as crpss,
                  1 - sum(rps)/nullif(sum(rps_ref),0)   as rpss,
                  sqrt(sum(sum_var)/nullif(sum(n),0))
@@ -689,6 +704,9 @@ def overview() -> dict:
           from {f} group by gid)
         select count(*)                                   as gauges,
                sum(n)                                     as pairs,
+               median(crps_abs)                           as crps_med,
+               median(crps_ref_abs)                       as crps_ref_med,
+               median(crps_rel)                           as crps_rel_med,
                median(crpss)                              as crpss_med,
                median(rpss)                               as rpss_med,
                median(sr)                                 as sr_med,
@@ -712,7 +730,12 @@ def overview() -> dict:
                median(case when ev > 0 then crpss end)            as crpss_med_flooded
         from per""").df().iloc[0].to_dict()
     pooled = con.execute(f"""
-        select 1 - sum(crps)/nullif(sum(crps_ref),0)   as crpss,
+        select sum(crps)/nullif(sum(n),0)              as crps_abs,
+               sum(crps_ref)/nullif(sum(n_ref),0)      as crps_ref_abs,
+               case when sum(sum_obs) > 0
+                    then (sum(crps)/nullif(sum(n),0))
+                         / (sum(sum_obs)/nullif(sum(n),0)) end as crps_rel,
+               1 - sum(crps)/nullif(sum(crps_ref),0)   as crpss,
                1 - sum(rps)/nullif(sum(rps_ref),0)     as rpss,
                sqrt(sum(sum_var)/nullif(sum(n),0))
                  / nullif(sqrt(sum(sum_err2)/nullif(sum(n),0)),0) as sr,
@@ -1138,6 +1161,36 @@ def gauge_detail(gid: int) -> dict:
                 if v is not None and np.isfinite(v):
                     span[int(L)] = r4(v)
             out["crpss_retro_by_lead"] = span
+
+    # This gauge's own reliability bins, both threshold configurations, pooled
+    # over leads and kept per lead. The pooled curve the overview draws cannot
+    # answer "is this gauge calibrated"; bins summed across gauges with very
+    # different base rates are dragged toward the global mean (see
+    # s5j_resolution_split.py, which measures how far).
+    if RELIABILITY_GAUGE.exists():
+        try:
+            rows = con.execute(
+                "select cfg, level, lead, bin, n, events, sum_p "
+                f"from read_parquet('{RELIABILITY_GAUGE}') where gid = ? "
+                "order by cfg, level, lead, bin", [gid]).fetchall()
+        except Exception:
+            rows = []
+        if rows:
+            nb = max(int(r[3]) for r in rows) + 1
+            rg: dict = {}
+            for cfg, lv, ld, b, n_, e, sp in rows:
+                per = rg.setdefault(str(cfg), {}).setdefault(str(int(lv)), {})
+                for key in (str(int(ld)), "all"):
+                    tgt = per.setdefault(
+                        key, [[0.0, 0.0, 0.0] for _ in range(nb)])
+                    tgt[int(b)][0] += float(n_)
+                    tgt[int(b)][1] += float(e)
+                    tgt[int(b)][2] += float(sp)
+            for cfgd in rg.values():
+                for lvd in cfgd.values():
+                    for key, arr in lvd.items():
+                        lvd[key] = [[r4(x) for x in row] for row in arr]
+            out["rel_gauge"] = rg
     return out
 
 

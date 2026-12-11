@@ -1315,6 +1315,81 @@ async function showGauge(i){
       }
     }
 
+    // The same question the Summary tab's reliability curve asks, but of this
+    // gauge alone. Summing bins over gauges with very different base rates
+    // drags each bin toward the global mean and flattens the curve: at RP2 the
+    // within-gauge resolution is 5.7x the pooled bin-only figure, and 18x at
+    // RP10 (s5j_resolution_split.py). A gauge that orders its probabilities
+    // properly cannot show that on the pooled chart.
+    if (g.rel_gauge && g.rel_gauge.split && g.rel_gauge.split["2"]){
+      const bins = (g.rel_gauge.split["2"] || {}).all || [];
+      const d = decomp(bins);
+      if (d && d.n){
+        const THIN = 10;          // below this a bin is a handful of cases
+        const W = 400, H = 300, pl = 54, pr = 16, pt = 14, pb = 44;
+        const pts = bins.map(([n, e, sp]) => n ? {p: sp / n, o: e / n, n} : null)
+                        .filter(Boolean);
+        const above0 = bins.slice(1).reduce((a, b) => a + (b[0] || 0), 0);
+        // Zoom to the data. A per-gauge curve can reach 100% on two cases, so
+        // the full square is usually the wrong frame -- but never zoom past
+        // the base rate, which has to stay on the chart to be read against.
+        const ytop = Math.min(1, Math.max(Math.max(...pts.map(q => q.o)),
+                                          d.base * 4, 0.02) * 1.15);
+        const X = v => pl + v * (W - pl - pr);
+        const Y = v => pt + (1 - Math.min(v, ytop) / ytop) * (H - pt - pb);
+        let path = "", dots = "";
+        pts.forEach(q => {
+          path += (path ? " L" : "M") + X(q.p).toFixed(1) + " " + Y(q.o).toFixed(1);
+          const thin = q.n < THIN;
+          dots += `<circle cx="${X(q.p).toFixed(1)}" cy="${Y(q.o).toFixed(1)}"
+            r="${Math.max(3, Math.min(9, Math.log10(q.n + 1) * 2.4)).toFixed(1)}"
+            fill="${thin ? "#fff" : OCAT[0]}" stroke="${OCAT[0]}"
+            stroke-width="${thin ? 1.5 : 2}">
+            <title>said ${(q.p*100).toFixed(0)}% → happened ${(q.o*100).toFixed(1)}% over ${q.n.toLocaleString()} forecast${q.n===1?"":"s"}${thin ? " — too few to read" : ""}</title></circle>`;
+        });
+        const pcT = t => (ytop < 0.2 ? (t*100).toFixed(1) : (t*100).toFixed(0)) + "%";
+        const grid = niceTicks(0, ytop, 4).map(v => `<line x1="${pl}" x2="${W-pr}"
+            y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="#eef1f6"/>
+          <text x="${pl-7}" y="${(Y(v)+3.5).toFixed(1)}" font-size="9.5"
+            fill="#7b88a1" text-anchor="end">${pcT(v)}</text>`).join("")
+          + [0, 0.25, 0.5, 0.75, 1].map(v => `<text x="${X(v).toFixed(1)}"
+            y="${H-pb+15}" font-size="9.5" fill="#7b88a1"
+            text-anchor="middle">${(v*100).toFixed(0)}%</text>`).join("");
+        const sci = v => v == null ? "—" : v.toFixed(5);
+        html += `<div style="margin-top:14px"><h3>Reliability, this gauge</h3>
+          <div class="keyrow">
+            <span><i class="sq" style="background:${OCAT[0]}"></i>observed frequency</span>
+            <span><i class="dash"></i>perfect reliability</span>
+            <span><i class="sq" style="background:#eb6834"></i>this gauge's base rate</span>
+          </div>
+          <svg class="cht" viewBox="0 0 ${W} ${H}" role="img"
+               aria-label="Reliability diagram at RP2 for this gauge">
+            ${grid}
+            <line x1="${pl}" y1="${pt}" x2="${pl}" y2="${H-pb}" stroke="#c3ccdc"/>
+            <line x1="${pl}" y1="${H-pb}" x2="${W-pr}" y2="${H-pb}" stroke="#c3ccdc"/>
+            <path d="M${X(0)} ${Y(0)} L${X(ytop)} ${Y(ytop)}" stroke="#9aa3af"
+              stroke-dasharray="4 3" fill="none"/>
+            <line x1="${pl}" x2="${W-pr}" y1="${Y(d.base).toFixed(1)}"
+              y2="${Y(d.base).toFixed(1)}" stroke="#eb6834" stroke-width="1.5"
+              stroke-dasharray="4 3"/>
+            <path d="${path}" fill="none" stroke="${OCAT[0]}" stroke-width="2"/>
+            ${dots}
+            <text x="${(pl+(W-pr))/2}" y="${H-6}" font-size="10" fill="#51607a"
+              text-anchor="middle">share of the 51 members above RP2</text>
+          </svg>
+          <div class="sparkcap">RP2, members against the MODEL's return level, pooled
+            over every lead. ${d.n.toLocaleString()} forecasts, ${d.events.toLocaleString()}
+            of them floods — a base rate of ${(d.base*100).toFixed(2)}%. Only
+            ${above0.toLocaleString()} gave this gauge any probability at all; the rest sit
+            in the zero bin. <b>Hollow dots rest on fewer than ${THIN} forecasts and are
+            noise, not shape.</b> Above the dashed diagonal the gauge floods more often
+            than promised, below it less. REL ${sci(d.rel)}, RES ${sci(d.res)},
+            BSS ${d.bss == null ? "—" : d.bss.toFixed(3)} against this gauge's own base
+            rate — not the pooled BSS on the Summary tab, which is a different
+            question.</div></div>`;
+      }
+    }
+
     html += spark(g.grid_crpss_by_lead, "CRPSS by lead day, every day", "lead day", "CRPSS",
       "Above the zero line the forecast beats this gauge's seasonal climatology on " +
       "ordinary days. Every lead is scored from every init date, so there are no " +
@@ -1963,6 +2038,19 @@ function cardScorecard(){
      "Ensemble spread over the error of the ensemble mean. One is well dispersed."],
     [mex("bss", "Brier skill, RP2"), h.bss_med, p.bss, h.bss_n,
      "Against each gauge's own base rate, the only reference a yes/no forecast has."],
+    // THE RAW SCORE, NOT ONLY THE RATIO. A skill score says whether the
+    // forecast beat its reference; it cannot say whether either is any good,
+    // nor how big the error is next to the river it is on. CRPSS of -0.50
+    // reads the same on a creek and on the Amazon. These three say which.
+    [mex("crpss", "CRPS, m\u00b3/s"), h.crps_med, p.crps_abs, h.gauges, false,
+     "The raw score the ratio above is built from: the distance between the " +
+     "whole forecast distribution and what happened, in cumecs. Lower is better."],
+    [mex("crpss", "CRPS of climatology, m\u00b3/s"), h.crps_ref_med, p.crps_ref_abs,
+     h.gauges, false,
+     "The same score for the reference the skill is measured against."],
+    [mex("crpss", "CRPS \u00f7 mean flow"), h.crps_rel_med, p.crps_rel, h.gauges, false,
+     "CRPS as a fraction of that gauge's own mean observed flow \u2014 the only " +
+     "row in this table comparable between a creek and a continental river."],
   ];
   return `<div class="card">
     <h3>The comprehensive run, in one table</h3>
@@ -2008,6 +2096,14 @@ function cardScorecard(){
     </tbody></table>
     <p class="cap" style="margin-top:10px">Median, never mean: skill scores are
       unbounded below, so one bad gauge moves a mean and cannot move a median.</p>
+    <p class="cap" style="margin-top:-4px"><b>The two CRPS rows divide to give
+      CRPSS in the pooled column, and not in the median one.</b> Pooled, both are
+      ratios of the same sums, so ${num(1 - (p.crps_abs/p.crps_ref_abs), 2)} is
+      exactly the pooled CRPSS above. Down the median column they are the medians
+      of two separate distributions: a median of ratios is not the ratio of
+      medians, and dividing them gives
+      ${num(1 - (h.crps_med/h.crps_ref_med), 2)} against the
+      ${num(h.crpss_med)} actually measured. Read each row on its own.</p>
   </div>`;
 }
 
@@ -2849,6 +2945,21 @@ crpss: {
     weighted sample understates the reference's CRPS by about 10% — measured
     — and would flatter every skill score built on it by the same amount. They
     are resampled onto a uniform grid in probability first.</p>
+    <h4>Reading the raw score</h4>
+    <p>The scorecard shows CRPS itself, in m\u00b3/s, next to the skill score,
+    because a ratio hides two things. A CRPSS of \u22120.50 reads identically on
+    a mountain creek and on the Amazon, and it cannot tell you whether the
+    <i>reference</i> was any good either \u2014 a forecast can lose to a
+    climatology that is itself hopeless.</p>
+    <p>Raw CRPS is in cumecs, so it is <b>not comparable between gauges</b>:
+    across this network the median gauge's mean flow is only a few m\u00b3/s, and
+    a median taken over gauges of wildly different size is a summary of mixed
+    units rather than a physical quantity. The third row divides CRPS by that
+    gauge's own mean observed flow, which is the version that can be compared.</p>
+    <p>Pooled, the forecast and climatology CRPS rows divide to give exactly the
+    pooled CRPSS. Down the median column they do not: the median of a ratio is
+    not the ratio of two medians, and here the two differ by about a tenth of a
+    point. Each row is a median of its own distribution.</p>
     <h4>The fair variant</h4>
     <p>The plain estimator is biased by ensemble size: a bigger ensemble scores
     better for free. The fair version divides the pairwise term by
@@ -3182,7 +3293,11 @@ const LAYER_DOC = {
 
 function mex(id, label){
   const d = METRIC_DOCS[id];
-  if (!d) return label;
+  /* A typo in the id used to degrade silently: the label rendered as plain
+     text and the explanation simply was not there, which looks exactly like a
+     metric that was never meant to have one. Say so instead. */
+  if (!d){ console.warn("mex(): no METRIC_DOCS entry for", id, "-", label);
+           return label; }
   return `<button class="mexp" type="button" data-mex="${id}"` +
          ` title="How this is calculated">${label}</button>`;
 }
