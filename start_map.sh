@@ -9,7 +9,10 @@
 #                             when the table is right there on disk
 #   no GAUGE_EVAL_BOXES    -> no ensemble panel on any gauge
 #   no GAUGE_EVAL_FDC      -> the two percentile axes disappear, m3/s only
-#   no GAUGE_EVAL_GRID_DIR -> no All-days layers, no rank histograms
+#   no GAUGE_EVAL_GRID_DIR -> no every-day layers, no rank histograms
+#   no GAUGE_EVAL_SD       -> "the Series Distance layers will be empty", because
+#                             the default looks for the table in the EVENT run
+#                             while s5f_series_distance.py writes it to the GRID run
 #
 # GAUGE_EVAL_OUT is the EVENT run, because gauge_map.parquet is built there and
 # it is the spine of the map. Everything scored on every day is in the grid run.
@@ -37,9 +40,10 @@ export GAUGE_EVAL_GRID_DIR="$GRID_RUN"
 export GAUGE_EVAL_BOXES="$GRID_RUN/boxes_grid.parquet"
 export GAUGE_EVAL_FDC="$GRID_RUN/fdc.parquet"
 export GAUGE_EVAL_PEAKBOX="$PEAKBOX_RUN/peakbox.parquet"
+export GAUGE_EVAL_SD="$GRID_RUN/series_distance.parquet"
 
 for f in "$GAUGE_EVAL_OUT/gauge_map.parquet" "$GAUGE_EVAL_BOXES" \
-         "$GAUGE_EVAL_FDC" "$GAUGE_EVAL_PEAKBOX"; do
+         "$GAUGE_EVAL_FDC" "$GAUGE_EVAL_PEAKBOX" "$GAUGE_EVAL_SD"; do
   [ -e "$f" ] || echo "warning: $f is missing -- the page will be short a panel" >&2
 done
 
