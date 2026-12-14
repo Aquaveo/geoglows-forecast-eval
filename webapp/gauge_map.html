@@ -4,17 +4,36 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RFS gauge map</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<!-- GEO brand typefaces, the same pairing the sibling explorer loads and the one
+     apps.geoglows.org serves: Raleway for headings (brand main), Open Sans for
+     body (the brand book's web-safe companion). IBM Plex Mono is for FIGURES
+     only -- the brand book names no monospace, and tabular numerals in a metrics
+     table are a legibility requirement, not a style choice. Every stack below
+     falls back to system fonts, so the page still reads correctly offline. -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Open+Sans:wght@400;500;600;700&family=Raleway:wght@600;700;800&display=swap">
 <style>
-/* Light only. The sibling app made that a decision rather than a gap, and a
+/* GEO brand palette, taken from the GEO Brand Book rather than approximated and
+   kept token-for-token identical to the sibling explorer, so the two apps are
+   one system:
+     #243754  secondary, PANTONE 534 C   masthead ink, observed series
+     #008b7b  main,      PANTONE 562 C   accent, and the simulated series
+     #1d1d24  secondary, PANTONE 532 C   primary ink
+   The three GEO main colours are the three rings of the GEOGLOWS mark itself.
+
+   Light only. The sibling app made that a decision rather than a gap, and a
    half-built dark mode is worse than none: the diverging ramp below is
    validated against a light surface and would have to be re-stepped, not
-   flipped, to be honest on a dark one. */
+   flipped, to be honest on a dark one. The explorer does ship a dark block;
+   this page deliberately does not follow it there. */
 :root{
   color-scheme: light;
   --bg:#f6f9fb; --panel:#fff; --panel-2:#eef1f6;
   --ink:#1d1d24; --ink-2:#445a80; --ink-3:#7b88a1;
   --rule:#dbe1ec; --rule-2:#c3ccdc;
-  --brand:#243754; --brand-ink:#fff; --accent:#008b7b;
+  --brand:#243754; --brand-ink:#fff; --accent:#008b7b; --accent-sf:#e7f0ed;
+  --obs:#243754;
   --land:#eef1f6; --water:#e1e8f2;
   --shadow:0 1px 2px rgba(36,55,84,.06), 0 8px 24px rgba(36,55,84,.08);
   /* categorical: the first three validated slots. A map puts every category
@@ -29,23 +48,65 @@
 html,body{height:100%}
 body{
   margin:0; background:var(--bg); color:var(--ink);
-  font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  font:400 14px/1.5 "Open Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  -webkit-font-smoothing:antialiased;
   display:flex; flex-direction:column; overflow:hidden;
 }
+h1,h2,h3,h4{font-family:"Raleway","Open Sans",system-ui,sans-serif; letter-spacing:-.01em}
+/* Figures only. Every .num below is a table cell or a readout, where a column
+   of numerals has to line up vertically to be scanned. */
+.num{font-family:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+     font-variant-numeric:tabular-nums}
+/* Matches the RFS app bar at apps.geoglows.org/rfs, whose measured spec is:
+   70px tall, background #81d4fa, 1px #e9ecef bottom rule, 0 25px padding
+   (13px narrow), the logo capped at 150px wide inside a 6px hit area that
+   lights up on hover, and a 2rem bolder app title beside it.
+
+   The bar is a constant, not a themed surface: the GEOGLOWS mark ships only in
+   colour or in white, so a bar that followed a theme would leave one of them
+   unreadable. The colour mark on this blue is the lockup the RFS app uses.
+   Navy #243754 on #81d4fa measures 7.28:1. */
 .mast{
-  display:flex; align-items:baseline; gap:14px; padding:10px 16px;
-  background:var(--brand); color:var(--brand-ink); flex:0 0 auto;
+  display:flex; align-items:center; flex:0 0 auto;
+  height:70px; padding:0 25px;
+  background:#81d4fa; color:#243754; border-bottom:1px solid #e9ecef;
 }
-.mast h1{font-size:15px; font-weight:650; margin:0; letter-spacing:.2px}
-.mast .sub{font-size:12px; opacity:.8}
-.mast .spacer{flex:1}
-.tabs{display:flex; gap:4px}
+.mast .home{
+  display:flex; align-items:center; padding:6px; border-radius:4px;
+  transition:background .15s;
+}
+.mast .home:hover,.mast .home:focus-visible{background:rgba(255,255,255,.6); outline:none}
+.mast img{height:auto; width:auto; max-width:150px; display:block}
+.mast h1{
+  margin:0 0 0 8px; padding-left:8px; color:#243754;
+  /* 2rem at full width as RFS has it, but this title shares the bar with the
+     run summary AND the view tabs, so it is allowed to shrink. */
+  font-size:clamp(1.05rem,2.1vw,2rem); font-weight:800; line-height:1.1;
+}
+/* The same navy as the title rather than a lighter tint: at 12px this is small
+   text, and the obvious muted slate measures 4.22:1 here -- under the 4.5:1
+   small-text floor. Size and weight separate it from the title, not colour. */
+.mast .sub{
+  margin-left:auto; padding-left:16px; text-align:right;
+  font-size:12px; font-weight:500; color:#243754;
+}
+.mast .tabs{margin-left:16px; flex:none}
+@media (max-width:860px){
+  .mast{height:auto; padding:8px 13px; flex-wrap:wrap; gap:8px}
+  .mast img{max-width:118px}
+  .mast .sub{margin-left:0; width:100%; text-align:left; padding-left:0; order:3}
+  .mast .tabs{margin-left:auto}
+}
+/* A segmented control, not pills: the two are one choice, and on a coloured bar
+   a pair of outlined pills reads as two independent switches. */
+.tabs{display:inline-flex; border:1px solid var(--rule-2); border-radius:6px;
+  overflow:hidden; background:var(--panel-2)}
 .tabs button{
-  font:inherit; font-size:12px; padding:4px 12px; cursor:pointer; color:inherit;
-  background:rgba(255,255,255,.1); border:1px solid rgba(255,255,255,.2);
-  border-radius:999px;
+  font:inherit; font-size:12.5px; font-weight:500; padding:4px 14px; cursor:pointer;
+  background:var(--panel-2); color:var(--ink-2); border:none;
 }
-.tabs button[aria-pressed="true"]{background:var(--brand-ink); color:var(--brand); font-weight:600}
+.tabs button + button{border-left:1px solid var(--rule-2)}
+.tabs button[aria-pressed="true"]{background:var(--accent-sf); color:var(--accent); font-weight:600}
 
 .bar{
   display:flex; flex-wrap:wrap; gap:14px; align-items:flex-end;
@@ -56,19 +117,25 @@ body{
 /* .ctl sets display:flex, which outranks the [hidden] UA rule --
    without this the lead and level pickers show on every layer. */
 [hidden]{display:none !important}
-.ctl label{font-size:11px; color:var(--ink-3); letter-spacing:.3px; text-transform:uppercase}
+.ctl label{font-size:10.5px; font-weight:600; color:var(--ink-3);
+  letter-spacing:.07em; text-transform:uppercase}
 .ctl select,.ctl input[type=range]{font:inherit; font-size:13px}
+.ctl select,.ctl input[type=range]{accent-color:var(--accent)}
 .ctl select{
   padding:4px 8px; border:1px solid var(--rule-2); border-radius:6px;
-  background:var(--panel); color:var(--ink); max-width:330px;
+  background:var(--panel-2); color:var(--ink); max-width:330px; cursor:pointer;
 }
 .chips{display:flex; gap:4px; flex-wrap:wrap}
 .chip{
   font:inherit; font-size:12px; padding:3px 9px; cursor:pointer;
   border:1px solid var(--rule-2); border-radius:999px;
-  background:var(--panel); color:var(--ink-2);
+  background:var(--panel-2); color:var(--ink-2);
 }
-.chip[aria-pressed="true"]{background:var(--brand); color:var(--brand-ink); border-color:var(--brand)}
+/* Teal rather than a navy fill: the navy is --obs, a DATA colour, and a pressed
+   filter is not data. The explorer draws a pressed chip the same way. */
+.chip[aria-pressed="true"]{background:var(--accent-sf); color:var(--accent);
+  border-color:var(--accent); font-weight:600}
+:is(button,select,input):focus-visible{outline:2px solid var(--accent); outline-offset:2px}
 .rdout{font-variant-numeric:tabular-nums; color:var(--ink-2); font-size:12px; min-width:62px}
 
 .stage{flex:1; display:flex; min-height:0}
@@ -96,7 +163,7 @@ canvas#map{display:block; width:100%; height:100%; cursor:crosshair}
   font:inherit; font-size:10.5px; font-weight:700; line-height:1; cursor:pointer;
   display:inline-flex; align-items:center; justify-content:center; padding:0}
 .infobtn:hover{background:var(--panel-2); color:var(--ink); border-color:var(--ink-3)}
-.infobtn:focus-visible{outline:2px solid var(--cat-1); outline-offset:1px}
+.infobtn:focus-visible{outline:2px solid var(--accent); outline-offset:1px}
 .howback{position:fixed; inset:0; background:rgba(29,29,36,.34);
   display:flex; align-items:center; justify-content:center; z-index:60; padding:20px}
 .howbox{background:var(--panel); border:1px solid var(--rule); border-radius:10px;
@@ -147,6 +214,13 @@ canvas#map{display:block; width:100%; height:100%; cursor:crosshair}
 .rail{
   width:360px; flex:0 0 auto; background:var(--panel); overflow-y:auto;
   padding:14px 16px;
+  /* Charts are drawn at the measured content width, and the measurement runs
+     BEFORE the content that brings the scrollbar. Without a reserved gutter
+     the panel measures 15px wider than it ends up, every chart is built to
+     that, and the browser scales the lot down by ~1.6% -- which lands on the
+     9px type. Holding the gutter open makes the width measured and the width
+     drawn the same number. */
+  scrollbar-gutter:stable;
 }
 /* The panel is closed on load. 360px of "Click a gauge to see what is known
    about it." was holding a sixth of the window open to say nothing, and the
@@ -199,7 +273,7 @@ body.resizing{ cursor:col-resize; user-select:none }
 .kv dd{margin:0; font-variant-numeric:tabular-nums; text-align:right}
 .hint{font-size:11px; color:var(--ink-3); line-height:1.45; margin-top:6px}
 .empty{color:var(--ink-3); font-size:13px; line-height:1.5}
-.spark{width:100%; height:104px; display:block}
+.spark{width:100%; height:auto; display:block}
 .sparkcap{font-size:11px; color:var(--ink-3); margin-top:3px; line-height:1.45}
 .summary{flex:1; overflow-y:auto; padding:18px 22px; display:none}
 .summary.on{display:block}
@@ -341,9 +415,10 @@ h3 .mexp::after{font-size:9.5px; margin-left:4px}
 <body>
 
 <div class="mast">
+  <a class="home" href="https://www.geoglows.org" target="_blank"
+     rel="noopener noreferrer" aria-label="GEOGLOWS home"><img src="data:image/png;base64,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" alt="GEOGLOWS"></a>
   <h1>RFS gauge map</h1>
   <span class="sub" id="sub">loading…</span>
-  <span class="spacer"></span>
   <div class="tabs">
     <button id="tabMap" aria-pressed="true">Map</button>
     <button id="tabSum" aria-pressed="false">Summary</button>
@@ -391,6 +466,13 @@ h3 .mexp::after{font-size:9.5px; margin-left:4px}
         <button class="chip" id="fGrid" aria-pressed="false">Scored every day</button>
         <button class="chip" id="fDiscg" aria-pressed="false">Has discharge</button>
         <button class="chip" id="reset">Reset</button>
+      </div>
+    </div>
+    <div class="ctl">
+      <label>Basemap</label>
+      <div class="chips">
+        <button class="chip" id="fStreams" aria-pressed="true"
+                title="Draw the RFS reach network behind the gauges">Rivers</button>
       </div>
     </div>
     <div class="ctl">
@@ -462,6 +544,23 @@ const NULLC = "#cfd5de";
 /* ------------------------------------------------------------------- layers */
 /* Every layer carries `note`: one sentence on how to read a mark. The two
    maps this replaces both lost readers to a legend with no such line. */
+/* A layer belongs to a group (what it is about: the gauge, or the forecast)
+   and, for forecast layers, to a SAMPLE (what it was scored on: the flood
+   windows, or every day of the reforecast grid). The sample is a property of
+   the metric rather than a third thing for a reader to choose, so it labels
+   the options inside the layer picker instead of sitting above it in a control
+   of its own. gsLabel is that pairing wherever one string is needed. */
+const gsLabel = l => l.s ? l.g + " \u00b7 " + l.s : l.g;
+
+/* hide:1 takes a layer out of BOTH pickers without deleting it. The entry, its
+   derivation and its data path stay live, so putting it back is one character.
+   Use it for a layer that is true but not currently worth a row -- not for one
+   that is wrong, which should be fixed or removed outright. Nothing else reads
+   the flag: a hidden layer is still scored, still in the payload, and may still
+   be read by code that names its key (grid_pairs gates the every-day panel at
+   coversOf(), which is why hiding it must not mean dropping it). */
+const pickable = l => !l.hide;
+
 const LAYERS = [
  /* ---- what is known about the gauge itself. Covers all 94,409. ---------- */
  {k:"measures", g:"Gauge", n:"What the gauge measures", kind:"cat",
@@ -583,24 +682,11 @@ const LAYERS = [
  // why they can use a cut as high as 0.5 -- while this scores against the
  // gauge, in flood windows only. At their 0.5 cut only 17.8% of gauges reach
  // any lead at all, so the threshold is a control rather than a constant.
- {k:"skill_horizon", g:"Forecast", n:"Skill horizon (GloFAS-style)", kind:"seq",
+ {k:"skill_horizon", g:"Forecast", s:"Flood windows", n:"Skill horizon (GloFAS-style)", kind:"seq",
   pal:SEQ_BLUE, axis:"thr", lo:0, hi:14, dec:0, unit:" d", scored:1,
   derive:"skillHorizon",
   how:{src:"This gauge's crpss_by_lead array — the median CRPSS across its events at each lead day.", op:"Scan the leads in order and keep the LAST one whose CRPSS exceeds the threshold slider. A gauge that drops below the threshold and recovers further out keeps the later lead, so this is the longest clearing lead, not the lead before the first failure.", per:"Already one value per gauge; the median across events happened upstream, in the by-lead array.", by:"skillHorizonOf() on the page, so the threshold can move without a re-score"},
   note:"The longest lead day at which CRPSS still clears the threshold — the same construction GloFAS puts on its map. Dark is a forecast that stays useful further out. A gauge that never clears it draws as a hollow ring, which is not the same as no skill: CRPSS has to fall below ZERO for that."},
-
- /* The flood-window twin of grid_crpss_retro. Until this existed the Forecast
-    group could only be scored against the gauge's seasonal climatology, which
-    inside a flood window charges the forecast the reach's standing offset in
-    full before the weather is considered -- so the SIGN of the group's
-    headline was a property of the reference, not of the model. Pooled over
-    flood windows: -0.21 against climatology, +0.11 against the retrospective.
-    Scalar rather than by-lead on purpose; the lead slice lives in the gauge
-    panel, where it does not cost a row in the layer picker. */
- {k:"crpss_retro", g:"Forecast", n:"CRPSS vs the retrospective", kind:"div",
-  lo:-1, hi:1, mid:0, dec:2, scored:1,
-  how:{src:"Per event and lead inside the flood windows: the ensemble's summed CRPS, and the retrospective run's summed absolute error over the same days.", op:"1 − Σ CRPS ÷ Σ |retrospective − gauge|. A one-member forecast's CRPS is exactly its absolute error, which is the only reason a single deterministic run can stand in the denominator of a CRPS skill score.", per:"The two sums are pooled over every event and lead first, then divided once — not an average of per-event skill scores.", by:"s5g_crpss_retro_events.py, joined at serve time"},
-  note:"Continuous ranked probability skill inside the flood windows, against the same model driven by reanalysis instead of against the gauge's climatology — so the reach's standing model error is held constant and only what the weather forecast added is scored. Blue beats the reanalysis run, red loses to it. Pooled this is +0.11 where the climatology reference gives −0.21, which is how much of that loss is the model rather than the forecast. The ensemble may hedge where a one-member reference may not, so the like-for-like figure — the ensemble MEAN's absolute error against the retrospective's, +0.04 pooled — is in the gauge panel beside it."},
 
  /* The absolute twin of the "Peak timing" row in the gauge panel, and the
     reason it had to exist: that row is a median of SIGNED errors, so a gauge
@@ -610,7 +696,7 @@ const LAYERS = [
     late", which is a bias; only the absolute form answers "how far out", which
     is the error. Both are kept, because a large MAPTE beside a near-zero
     signed median is the signature of scatter rather than bias. */
- {k:"mapte_h", g:"Forecast", n:"MAPTE, per-run peak time error", kind:"seq",
+ {k:"mapte_h", g:"Forecast", s:"Flood windows", n:"MAPTE, per-run peak time error", kind:"seq",
   pal:SEQ_WARM, lo:0, hi:120, dec:0, unit:" h", scored:1,
   how:{src:"Per run, peakTimingHours — itself already a median across that run's 51 members.", op:"The absolute value is taken PER RUN, before any aggregation. That ordering is the whole metric: the signed median over the same runs reads 0 h because early cancels late, which measures bias where this measures error.", per:"Mean over this gauge's runs. Null wherever the peak sat on a run's own first or last finite sample, which is a fact about the window rather than a model failure.", by:"s9_gauge_map.py"},
   note:"Mean over this gauge's runs of the absolute peak time error, the absolute taken per run BEFORE averaging \u2014 that ordering is the whole metric. Dark is worse. The median gauge is 60 h out where the SIGNED median on the same runs reads 0 h: early and late cancel almost exactly, so the signed number measures bias and this one measures error. Two cautions. Each run's value is already the MEDIAN across its 51 members, so member timing scatter cancels before the absolute is taken and this is a floor, not the per-member error. And it is a different instrument from the peak box's own MAPTE in the panel below, which works from the box distance in days and reads lower \u2014 quote one or the other, not both as agreement. The median gauge has only 7 runs behind this, and it is null wherever the peak sat on a run's own first or last sample."},
@@ -620,62 +706,57 @@ const LAYERS = [
     the first two are defined on every gauge and the last two only where a
     limb exists -- collapsing that difference would hide the occurrence
     failure inside an amplitude average. */
- {k:"sd_dir", g:"Forecast", n:"Under or over-flooding", kind:"div",
+ {k:"sd_dir", g:"Forecast", s:"Flood windows", n:"Under or over-flooding", kind:"div",
   lo:-9, hi:9, mid:0, dec:1, unit:" d", scored:1,
   how:{src:"Each member's window series and the gauge's, both mapped onto percentiles of their own record.", op:"Per member, count the days it exceeded its own 90th percentile while the gauge did not (extra), and the days the gauge did while it did not (missed), then take extra − missed. The two counts are kept apart because occurrence alone scores a member three days short and one three days long identically.", per:"Median across the 51 members, then median across the gauge's runs — a median of medians.", by:"s5f_series_distance.py, joined at serve time"},
   note:"Net days of over-flooding: days the member flooded when the gauge did not, MINUS days the gauge was in flood and the member was not. Negative is under-flooding and paints red, positive is over-flooding and paints blue \u2014 the same blue-good, red-bad reading as the other diverging layers here. Occurrence alone cannot tell these apart \u2014 a member three days short and one three days long score identically \u2014 which is why the two exceedance counts are stored separately. The map is almost entirely red: 81.2% of runs are miss-dominated against 5.7% false-flood-dominated, median \u22123 days. The scale is symmetric so that asymmetry stays visible rather than being rescaled away. Each run's value is already a median over its 51 members, so a gauge value is a median of medians."},
 
- {k:"sd_occ", g:"Forecast", n:"Occurrence disagreement", kind:"seq",
+ {k:"sd_occ", g:"Forecast", s:"Flood windows", n:"Occurrence disagreement", kind:"seq",
   pal:SEQ_WARM, lo:0, hi:1, pct:1, dec:2, scored:1,
   how:{src:"The same two percentile series.", op:"Per member, the share of window days where the member and the gauge disagree about whether a flood is under way — each judged against the 90th percentile of its OWN record, so no model bias is charged to the comparison.", per:"Median across the 51 members, then median across runs.", by:"s5f_series_distance.py, joined at serve time"},
   note:"Share of the flood window where this gauge's forecasts and the gauge disagree about whether a flood is under way, each judged against the 90th percentile of its OWN record. Dark is worse; median gauge 0.60. It is a thresholded HEIGHT measure, not a timing one \u2014 correlation with absolute timing is +0.006 and with amplitude +0.522 \u2014 so read it beside the under/over-flooding layer, not beside the peak offset. Defined on every scored gauge, unlike the two layers below."},
 
- {k:"sd_amp", g:"Forecast", n:"Amplitude, matched limbs", kind:"seq",
+ {k:"sd_amp", g:"Forecast", s:"Flood windows", n:"Amplitude, matched limbs", kind:"seq",
   pal:SEQ_WARM, lo:0, hi:80, dec:1, scored:1,
   how:{src:"The matched rise and fall limbs of each member and of the gauge, in percentile space.", op:"Each series finds its own crest and its own low point either side of it; both limbs are then sampled at the same eleven FRACTIONS of their own length, so points pair by position on the limb rather than by date. The score is the mean absolute difference between matched points.", per:"Median across members, then across runs. Null wherever a member never rose 4 percentile points inside the window — 51.9% of members have no limb at all, so this layer is conditioned on the floods the model produced.", by:"s5f_series_distance.py, joined at serve time"},
   note:"Mean absolute difference between MATCHED points on the matched rise and fall limbs, in percentile points \u2014 a size error with timing taken out, because both limbs are sampled at the same eleven fractions of their own length rather than paired by date. Dark is worse; median gauge 20.2. Null wherever no member rose 4 percentile points inside the window: 51.9% of all members have no limb, leaving 8,268 of the 10,479 gauges with a value here. That exclusion IS the occurrence failure, so this layer is conditioned on the floods the model produced at all. Percentile space compresses the tail hard \u2014 a fivefold discharge miss at the crest can score three points \u2014 so it measures relative rarity, not magnitude."},
 
- {k:"sd_tim", g:"Forecast", n:"Peak offset, matched limbs", kind:"seq",
+ {k:"sd_tim", g:"Forecast", s:"Flood windows", n:"Peak offset, matched limbs", kind:"seq",
   pal:SEQ_BLUE, lo:0, hi:4, dec:2, unit:" d", scored:1,
   how:{src:"The crest positions of the same matched limbs.", op:"Per member, the number of whole days between its crest and the gauge's. It is integer days because the comparison runs on a daily grid, and it cannot see a peak outside the window.", per:"Mean across the members that have a limb, then median across runs.", by:"s5f_series_distance.py, joined at serve time"},
   note:"Mean absolute offset between the member's crest and the gauge's, in whole days; median gauge 1.10 d. Three limits, all of them real. It is integer days because the comparison runs on a daily grid, so it reads narrower than the peak box's 4.75-day member spread measured on the native three-hourly grid. It is censored by the window, since argmax cannot look outside it. And it is defined only where a limb exists, the same 8,268 gauges as amplitude. Use the peak box for any load-bearing timing claim; this one is corroboration."},
 
- {k:"rpss_by_lead", g:"Forecast", n:"RPSS by lead day", kind:"div", axis:"lead",
-  lo:-1, hi:1, mid:0, dec:2, scored:1,
-  how:{src:"Per event and lead, the ranked probability score over the return-period categories and its climatological reference.", op:"1 − RPS ÷ RPS_ref, computed per event. Ordered categories mean a near miss is charged less than a far one.", per:"Median across this gauge's events at the lead day selected above. Null wherever the reference was too thin to form.", by:"s9_gauge_map.py"},
-  note:"Ranked probability skill over the return-period categories, against climatology. Null wherever the reference was too thin to form."},
-
- {k:"any_crossed_by_level", g:"Forecast", n:"Any member crossed the level", kind:"seq",
+ {k:"any_crossed_by_level", g:"Forecast", s:"Flood windows", n:"Any member crossed the level", kind:"seq",
   pal:SEQ_BLUE, axis:"level", lo:0, hi:1, pct:1, dec:2, scored:1,
   how:{src:"Per event, whether ANY of the 51 members crossed this level at any lead.", op:"A 0 or 1 per event — the loosest warning definition available, since one member out of 51 is enough.", per:"Mean across events, giving the share of this gauge's floods that drew a crossing from at least one member.", by:"s9_gauge_map.py"},
   note:"Share of this gauge's floods where AT LEAST ONE of the 51 members crossed the level at some lead. The loosest possible definition of a warning — about three times the rate a majority of members ever reach."},
 
- {k:"member_share_by_level", g:"Forecast", n:"Share of members that ever crossed", kind:"seq",
+ {k:"member_share_by_level", g:"Forecast", s:"Flood windows", n:"Share of members that ever crossed", kind:"seq",
   pal:SEQ_BLUE, axis:"level", lo:0, hi:0.6, pct:1, dec:2, scored:1,
   how:{src:"Per event, the fraction of the 51 members whose OWN series crossed the level, each on its own timing.", op:"Members are counted before any collapse to a single line, so timing spread between members is preserved rather than averaged away.", per:"Mean across this gauge's events.", by:"s9_gauge_map.py"},
   note:"Of 51 members, the share whose OWN series crossed this level at some point — each member on its own timing, not collapsed onto one line first. Read it against the two layers either side of it: at RP2 this averages 24% where 'any member' says 89% and the pointwise median says 15%. In 6.1% of runs more than half the members crossed while the median never did, which is timing spread and nothing else."},
 
- {k:"warn_lead_by_level", g:"Forecast", n:"Warning time, majority of members", kind:"seq",
+ {k:"warn_lead_by_level", g:"Forecast", s:"Flood windows", n:"Warning time, majority of members", kind:"seq",
   pal:SEQ_BLUE, axis:"level", lo:0, hi:14, dec:1, unit:" d", scored:1, ladder:1,
   how:{src:"Per event, the lead day at which a MAJORITY of members first crossed the level.", op:"A first-crossing lead, in days, per event.", per:"Median across events; null where a majority never crossed. The value can only land on a ladder rung that was actually fetched, so it is partly a property of the fetch plan.", by:"s9_gauge_map.py"},
   note:"Lead in days at which a MAJORITY of members first crossed, median over this gauge's floods. Null where a majority never crossed. The value lands on a ladder rung, so it is as much a property of which runs were fetched as of the model."},
 
- {k:"peak_share_by_level", g:"Forecast", n:"Share of members above the level", kind:"seq",
+ {k:"peak_share_by_level", g:"Forecast", s:"Flood windows", n:"Share of members above the level", kind:"seq",
   pal:SEQ_BLUE, axis:"level", lo:0, hi:1, pct:1, dec:2, scored:1,
   how:{src:"Per event, the forecast's own peak and the 51 member values there.", op:"The fraction of members standing above the level at that peak — a continuous version of the yes/no warning question.", per:"Mean across this gauge's events.", by:"s9_gauge_map.py"},
   note:"At the forecast's own peak, what fraction of the 51 members stood above this return period. A continuous version of the warning question."},
 
- {k:"pod", g:"Forecast", n:"POD (probability of detection)", kind:"seq", pal:SEQ_BLUE,
+ {k:"pod", g:"Forecast", s:"Flood windows", n:"POD (probability of detection)", kind:"seq", pal:SEQ_BLUE,
   lo:0, hi:1, dec:2, scored:1, axis:"level",
   how:{src:"A contingency matrix of forecast against observed return-period category, pooled over the event's forecast–observation pairs.", op:"The matrix is collapsed to yes/no at each category — everything at or above it counts as an event — then hits ÷ (hits + misses).", per:"Median across this gauge's category rows.", by:"vendor/evax-lib csiByLead.ts, rolled up by s9_gauge_map.py"},
   note:"Floods the model flagged, as a share of floods that happened. Scored against the gauge's own observed fit."},
 
- {k:"far", g:"Forecast", n:"FAR (false alarm ratio)", kind:"seq", pal:SEQ_WARM,
+ {k:"far", g:"Forecast", s:"Flood windows", n:"FAR (false alarm ratio)", kind:"seq", pal:SEQ_WARM,
   lo:0, hi:1, dec:2, scored:1, axis:"level",
   how:{src:"The same pooled contingency matrix.", op:"Collapsed the same way, then false alarms ÷ (hits + false alarms). Of the days the model flagged, the share where nothing happened.", per:"Median across this gauge's category rows.", by:"vendor/evax-lib csiByLead.ts, rolled up by s9_gauge_map.py"},
   note:"Of the days the model flagged, the share where nothing happened. Dark is bad here, as it is on MAPTE and the two rank layers — on most layers a darker mark is a better gauge, so check the legend before reading a map."},
 
- {k:"csi", g:"Forecast", n:"CSI (critical success index)", kind:"seq", pal:SEQ_BLUE,
+ {k:"csi", g:"Forecast", s:"Flood windows", n:"CSI (critical success index)", kind:"seq", pal:SEQ_BLUE,
   lo:0, hi:0.6, dec:2, scored:1, axis:"level",
   how:{src:"The same pooled contingency matrix.", op:"hits ÷ (hits + false alarms + misses). Correct negatives never enter, which makes it immune to padding a window with quiet days — and also makes it depend on how often the event happens.", per:"Median across category rows, so it mixes prevalences. Comparable between gauges only at the same return period.", by:"vendor/evax-lib csi.ts, rolled up by s9_gauge_map.py"},
   note:"Hits ÷ (hits + misses + false alarms). CSI depends on how often the event happens, so values are comparable only between gauges at the same return period."},
@@ -689,7 +770,7 @@ const LAYERS = [
   * skill score is flattered by a reference that does not know a flood is
   * coming.
   */
- {k:"grid_crpss", g:"All days", n:"CRPSS, every day", kind:"div",
+ {k:"grid_crpss", g:"Forecast", s:"Every day", n:"CRPSS", kind:"div",
   lo:-1, hi:1, mid:0, dec:2, scored:1,
   how:{src:"Per gauge and lead, the summed CRPS over every scored day and the summed CRPS of the gauge's own seasonal climatology.", op:"1 − Σ CRPS ÷ Σ CRPS_ref.", per:"The sums are pooled across leads first and divided once, so a lead with more days weighs more. This is not a mean of per-lead skill scores.", by:"s5c_score_grid.py accumulates the sums; s9_gauge_map.py pools them"},
   note:"Continuous ranked probability skill against the gauge's own seasonal climatology, over every day it reported — not only its floods. Blue beats climatology, red loses to it. The median gauge sits near −0.5, so most rivers lose to their own seasonal normal on an ordinary day."},
@@ -709,51 +790,56 @@ const LAYERS = [
   * mark here means the ensemble's spread earned the win at least as often as
   * its centre did.
   */
- {k:"grid_crpss_retro", g:"All days", n:"CRPSS vs the retrospective", kind:"div",
+ {k:"grid_crpss_retro", g:"Forecast", s:"Every day", n:"CRPSS vs the retrospective", kind:"div",
   lo:-1, hi:1, mid:0, dec:2, scored:1,
   how:{src:"The ensemble's summed CRPS restricted to the days the retrospective run covers, against that run's summed absolute error over the same days.", op:"1 − Σ CRPS ÷ Σ |retrospective − gauge|. The numerator is a separate stored column precisely because it must span the retrospective's days and no others.", per:"Sums pooled per gauge, then one division.", by:"s5e_crpss_retro.py, joined at serve time"},
   note:"Continuous ranked probability skill against the same model driven by reanalysis instead of against the gauge's climatology \u2014 so the reach's standing model error is held constant and only what the weather forecast added is scored. Blue beats the reanalysis run, red loses to it. Pooled this is +0.08 where the climatology version is \u22121.07, which is the measure of how much of that loss is the model rather than the forecast."},
 
- {k:"grid_rpss", g:"All days", n:"RPSS, every day", kind:"div",
+ {k:"grid_rpss", g:"Forecast", s:"Every day", n:"RPSS", kind:"div",
   lo:-1, hi:1, mid:0, dec:2, scored:1,
   how:{src:"Per gauge and lead, the summed ranked probability score over the return-period categories and its climatological reference.", op:"1 − Σ RPS ÷ Σ RPS_ref. Ordered categories charge a near miss less than a far one, which is why this can be positive where CRPSS is negative.", per:"Sums pooled across leads, then one division.", by:"s5c_score_grid.py accumulates; s9_gauge_map.py pools"},
-  note:"The same question over ordered return-period categories — below RP2, RP2–5, RP5–10, above RP10 — which charges a near miss less than a far one. The median gauge is POSITIVE here while CRPSS is negative: the forecast gets the category roughly right while getting the value wrong."},
+  note:"The same question over ordered return-period categories — below RP2, RP2–5, RP5–10, above RP10 — which charges a near miss less than a far one. The median gauge is −0.04 against −0.50 for CRPSS on the same sample: the forecast gets the CATEGORY far closer to right than it gets the value. It is still below zero, so it does not beat climatology outright — 35% of gauges do. Carried by 13,333 gauges rather than the 22,383 CRPSS has, because a gauge whose return-period bands were never exercised forms no reference."},
 
- {k:"grid_spread_ratio", g:"All days", n:"Spread ÷ error", kind:"div",
+ {k:"grid_spread_ratio", g:"Forecast", s:"Every day", n:"Spread ÷ error", kind:"div",
   lo:0, hi:2, mid:0.99, dec:2, scored:1,
   how:{src:"Per gauge and lead, the summed ensemble variance and the summed squared error of the ensemble mean.", op:"√(Σ var ÷ Σ n) ÷ √(Σ err² ÷ Σ n). Spread is the square root of MEAN variance, not the mean of standard deviations.", per:"Pooled across leads. The neutral point is 0.990, not 1: with 51 members the error of the mean carries an extra 1/m of variance that the spread does not.", by:"s5c_score_grid.py accumulates; s9_gauge_map.py pools"},
   note:"Ensemble spread divided by the error of the ensemble mean. The neutral point is 0.99, not 1: with 51 members a perfectly dispersed ensemble targets √(m/(m+1)) = 0.990, because the error of the mean carries an extra 1/m of variance the spread does not (Fortin et al. 2014). Below it is over-confident, above it too wide. Spread is the square root of mean variance, which is what this uses."},
 
- {k:"grid_bss_rp2", g:"All days", n:"Brier skill at RP2", kind:"div",
+ {k:"grid_bss_rp2", g:"Forecast", s:"Every day", n:"Brier skill at RP2", kind:"div",
   lo:-1, hi:1, mid:0, dec:2, scored:1,
   how:{src:"The summed Brier score at RP2 and the summed observed exceedances over the same days.", op:"The gauge's own base rate p = Σ obs ÷ Σ n, then 1 − BS ÷ (p (1 − p)). The gauge's own climatology is the only reference a yes/no forecast has.", per:"Pooled across leads; null where the gauge never exceeded RP2, or always did. Scored on every day, so p is under 1% — on flood windows alone it would be near 50% and this would be a different question.", by:"s5c_score_grid.py accumulates; s9_gauge_map.py pools"},
   note:"Brier score against this gauge's own base rate — the only climatological reference a yes/no forecast has. Scored on every day, so the base rate is under 1%; on flood windows alone it would be near 50% and this would be a different question."},
 
- {k:"grid_rank_above", g:"All days", n:"Observation above every member", kind:"seq",
+ {k:"grid_rank_above", g:"Forecast", s:"Every day", n:"Observation above every member", kind:"seq",
   pal:SEQ_WARM, lo:0, hi:0.6, pct:1, dec:2, scored:1,
   how:{src:"The 52-bin rank histogram, summed over every scored day.", op:"Top bin ÷ total — the share of days the observation landed above all 51 members. A calibrated ensemble gives 1/52 = 1.9%.", per:"Bins summed across leads before the division.", by:"s5c_score_grid.py accumulates; s9_gauge_map.py pools"},
   note:"Share of days the observation exceeded all 51 members. A calibrated ensemble gives 1/52 = 1.9%. Read it with the layer below: together they say which way the ensemble misses, and the answer changes with the flow regime."},
 
- {k:"grid_rank_below", g:"All days", n:"Observation below every member", kind:"seq",
+ {k:"grid_rank_below", g:"Forecast", s:"Every day", n:"Observation below every member", kind:"seq",
   pal:SEQ_WARM, lo:0, hi:0.6, pct:1, dec:2, scored:1,
   how:{src:"The same 52-bin rank histogram.", op:"Bottom bin ÷ total — the share of days the observation fell below every member, the model running high.", per:"Bins summed across leads before the division. Read it with the layer above: together they say which way the ensemble misses.", by:"s5c_score_grid.py accumulates; s9_gauge_map.py pools"},
   note:"Share of days the observation fell below all 51 members — the model running high. On flood windows the opposite dominates, so the sign of the bias depends on the regime and neither sample sees both."},
 
- {k:"grid_pairs", g:"All days", n:"Days scored", kind:"seq", pal:SEQ_BLUE,
+ /* Hidden 2026-12-14: with this archive 56% of gauges sit
+    at the ceiling, so the map is one flat colour and only the thin tail says
+    anything, and the window is expected to widen in later runs. The per-gauge
+    figure is still in the gauge panel, and coversOf() still gates on it. */
+ {k:"grid_pairs", g:"Forecast", s:"Every day", n:"Days scored", kind:"seq", pal:SEQ_BLUE,
+  hide:1,
   lo:0, hi:3000, dec:0, scored:1,
-  how:{src:"The per-day scoring run over every day the gauge reported.", op:"A count of forecast–observation pairs.", per:"Summed across leads. Every All-days score above rests on it; where it is small, the gauge is an anecdote.", by:"s5c_score_grid.py"},
-  note:"How many forecast–observation pairs this gauge contributes. Every skill score above rests on it; where it is small, the gauge is an anecdote."},
+  how:{src:"The per-day scoring run over every day the gauge reported.", op:"A count of forecast–observation pairs.", per:"Summed across leads. Every every-day score above rests on it; where it is small, the gauge is an anecdote.", by:"s5c_score_grid.py"},
+  note:"How many forecast–observation pairs this gauge contributes. Every skill score above rests on it; where it is small, the gauge is an anecdote. Read it here and nowhere else: this is the OVERLAP between the gauge's reporting and the forecast archive, not a property of its record, and the two barely track each other — it correlates +0.16 with Days with a reading. 56% of gauges sit at the archive ceiling near 3,257; the 423 that fall below a single year have a median 29-year record and 7,421 days of readings behind them, so no gauge layer would warn you their score is thin."},
 
  /* NOT `scored` -- n_events and n_runs are gauge facts carried on every row of
   * the main frame, so valueOf() has to read them from D.cols. Marking them
   * scored sends the lookup to D.score, which never carries them, and the layer
   * paints empty. */
- {k:"n_events", g:"Forecast", n:"Floods actually scored", kind:"seq", pal:SEQ_BLUE,
+ {k:"n_events", g:"Forecast", s:"Flood windows", n:"Floods actually scored", kind:"seq", pal:SEQ_BLUE,
   lo:0, hi:8, dec:0,
   how:{src:"The scored event rows for this gauge.", op:"A count.", per:"It is the sample size behind every Forecast layer above; the median gauge has 2.", by:"s9_gauge_map.py"},
   note:"How many of this gauge's floods this run scored. The median is 2 — read every forecast layer above with this one in mind."},
 
- {k:"n_runs", g:"Forecast", n:"Forecast runs behind the score", kind:"seq", pal:SEQ_BLUE,
+ {k:"n_runs", g:"Forecast", s:"Flood windows", n:"Forecast runs behind the score", kind:"seq", pal:SEQ_BLUE,
   lo:0, hi:60, dec:0,
   how:{src:"The per-run rows for this gauge.", op:"A count — events multiplied by the ladder rungs that were fetched for them.", per:"More runs is a better-determined gauge, not a better model.", by:"s9_gauge_map.py"},
   note:"Events × ladder rungs. More runs is a better-determined gauge, not a better model."},
@@ -767,7 +853,9 @@ let D = null;                      // the payload
    it without anyone deciding to. LAYERS[0] is a gauge fact, so there is no safe
    bare fallback either -- if this key ever stops matching, the page should open
    on the first scored layer rather than on "What the gauge measures". */
-const HOME_LAYER = "crpss_retro";
+/* Was the flood-window crpss_retro until that layer was retired from the
+   picker; this is the same metric on the every-day sample. */
+const HOME_LAYER = "grid_crpss_retro";
 let layer = LAYERS.find(l => l.k === HOME_LAYER)
          || LAYERS.find(l => l.scored) || LAYERS[0];
 let lead = 3, levelIdx = 0, skillThr = 0;
@@ -912,7 +1000,7 @@ function fit(){
   const w = cv.width / devicePixelRatio, h = cv.height / devicePixelRatio;
   view.s = Math.min(w / 360, h / 180);
   view.x = 0; view.y = 0;
-  draw();
+  draw(); scheduleStreams();   // world view: this is what drops the overlay
 }
 function px(lon){ return (cv.width/devicePixelRatio)/2 + (lon - view.x) * view.s; }
 function py(lat){ return (cv.height/devicePixelRatio)/2 - (lat - view.y) * view.s; }
@@ -924,7 +1012,7 @@ function resize(){
   cv.width = Math.round(r.width * devicePixelRatio);
   cv.height = Math.round(r.height * devicePixelRatio);
   ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
-  draw();
+  draw(); scheduleStreams();
 }
 
 /* The drawn null-marker radius, in screen pixels. draw() and nearest() have to
@@ -933,6 +1021,91 @@ function resize(){
 function markerR0(){ return Math.max(0.9, Math.min(2.6, 0.5 + view.s * 0.32)); }
 
 /* ---------------------------------------------------------------- the draw */
+/* ---- the RFS reach network ----------------------------------------------
+   Ported from the historical-eval explorer, which has carried it long enough
+   to have had the alignment bugs beaten out of it. Fetched from the published
+   ArcGIS service as a transparent PNG per view, NOT as geometry: the global
+   network is millions of reaches and none of it has to come down the wire.
+
+   It is the same TDX-Hydro network the model runs on, so a line here is a
+   reach that could be scored, not some other hydrography drawn alongside.
+
+   Two differences from the explorer's copy. That map is one VPU, so it sends
+   a layerDefs filter; this one is global and sends none. And that map squashes
+   longitude by KX, which forces a correction to the requested image shape --
+   px()/py() here are a plain plate carree with ONE scale, so the canvas
+   aspect IS the bbox aspect and the size can be asked for straight.
+
+   The request carries a bounding box and nothing else: no gauge, no gid, no
+   identity of any kind leaves the page. */
+const STREAM_URL = "https://livefeeds3.arcgis.com/arcgis/rest/services/" +
+                   "GEOGLOWS/GlobalWaterModel_Medium/MapServer/export";
+const STREAM_MAX_SPAN = 40;      // degrees of longitude; see requestStreams
+const SV = {img: null, box: null, pending: null, on: true, timer: 0};
+
+function viewBounds(){
+  const w = cv.width/devicePixelRatio, h = cv.height/devicePixelRatio;
+  return [invx(0), invy(h), invx(w), invy(0)];   // minx, miny, maxx, maxy
+}
+
+function requestStreams(){
+  const w = cv.width/devicePixelRatio, h = cv.height/devicePixelRatio;
+  // Not at continental zoom. Every reach on earth inside one PNG is a smear
+  // rather than a map, and it asks the service to render a hemisphere to throw
+  // most of it away. 40 degrees is about the width of a large country.
+  if (!SV.on || !D || w < 2 || h < 2 || w / view.s > STREAM_MAX_SPAN){
+    if (SV.img){ SV.img = null; SV.box = null; }
+    return;
+  }
+  const b = viewBounds();
+  const key = b.map(v => v.toFixed(4)).join(",");
+  if (SV.pending === key || (SV.box && SV.box.key === key)) return;
+  SV.pending = key;
+  // The requested pixel size must have the bbox's aspect ratio in DEGREES or
+  // ArcGIS silently widens the box to fit the image and says nothing about it
+  // under f=image -- which is what makes rivers drift against the gauges as
+  // you zoom. Here degrees-per-pixel is 1/view.s on both axes, so the canvas
+  // shape already is the bbox shape and w,h can go as they are.
+  let rw = w, rh = h;
+  if (rw > 2048 || rh > 2048){ const k = Math.min(2048/rw, 2048/rh); rw *= k; rh *= k; }
+  const q = new URLSearchParams({
+    bbox: b.join(","), bboxSR: "4326", imageSR: "4326",
+    size: Math.round(rw) + "," + Math.round(rh),
+    format: "png32", transparent: "true", f: "image",
+  });
+  const im = new Image();
+  // No crossOrigin: nothing reads the canvas back, so it never needs to be
+  // untainted, and asking for CORS would only add a way for this to fail.
+  im.onload = () => {
+    if (SV.pending !== key) return;          // a newer view already won
+    SV.pending = null; SV.img = im; SV.box = {key, b}; draw();
+  };
+  // Offline, blocked, or the service down: leave the map alone and stop
+  // retrying this view. Nothing else on the page depends on it.
+  im.onerror = () => { if (SV.pending === key) SV.pending = null; };
+  im.src = STREAM_URL + "?" + q.toString();
+}
+
+// A drag fires continuously and each view is a fresh request, so coalesce.
+function scheduleStreams(){
+  clearTimeout(SV.timer);
+  SV.timer = setTimeout(requestStreams, 220);
+}
+
+function drawStreams(){
+  if (!SV.on || !SV.img || !SV.box) return;
+  const [lon0, lat0, lon1, lat1] = SV.box.b;
+  // Drawn at the bbox it was FETCHED for, not the current one, so the lines
+  // stay on their rivers while a pan is still in flight -- they slide with the
+  // map and are replaced when the new image lands.
+  const x = px(lon0), y = py(lat1), w = px(lon1) - x, h = py(lat0) - y;
+  if (!(w > 0 && h > 0)) return;
+  ctx.save();
+  ctx.globalAlpha = 0.55;                    // a reference layer, not the subject
+  ctx.drawImage(SV.img, x, y, w, h);
+  ctx.restore();
+}
+
 function draw(){
   if (!D) return;
   const w = cv.width/devicePixelRatio, h = cv.height/devicePixelRatio;
@@ -946,6 +1119,7 @@ function draw(){
   for (const line of D.basemap.coast || []) strokePath(line);
   ctx.strokeStyle = "#d7dfeb";
   for (const line of D.basemap.countries || []) strokePath(line);
+  drawStreams();                    // over the coastlines, under every gauge
 
   // Bucket by colour and fill once per bucket: 94,409 individual fill calls
   // drop a frame, ~14 do not.
@@ -1099,11 +1273,14 @@ function renderLegend(){
   let note = L.note;
   /* Which half of the pipeline scored it decides what "hollow" means here, and
      the two are different populations. Saying "a scored flood" under an
-     All-days layer was simply false -- those layers are scored on every day a
+     every-day layer was simply false -- those layers are scored on every day a
      gauge reported, including the 11,538 gauges that never flooded at all,
-     which are exactly the gauges those layers exist to show. */
+     which are exactly the gauges those layers exist to show.
+     Keyed on the SAMPLE, not the group: the two samples used to be two groups,
+     and when they merged this test had to follow the distinction, not the name
+     that happened to carry it. */
   if (L.scored)
-    note += L.g === "All days"
+    note += L.s === "Every day"
       ? " Only gauges scored on every day carry this; the rest are hollow."
       : " Only gauges with a scored flood carry this; the rest are hollow.";
   if (L.ladder && D.meta.ladder)
@@ -1188,7 +1365,41 @@ function countNull(){
 }
 
 /* -------------------------------------------------------------------- rail */
-async function showGauge(i){
+/* ---- plots that follow the panel ----------------------------------------
+   The rail is draggable, so a chart drawn at a fixed 320 units sat marooned in
+   the middle of a 1,100px panel. Every chart here is an SVG with a viewBox and
+   width:100%, which scales to FIT: pin the height and it is the height that
+   binds, so widening the panel bought nothing but whitespace either side.
+
+   The fix is to draw at the panel's real width instead of scaling a small
+   drawing up -- the plot band grows while the type stays 9px, which is the
+   whole point of asking for a bigger chart.
+
+   Two of these are 1:1 plots read against a diagonal (the reliability diagram
+   and the ensemble scatter). A diagonal only means "agreement" at the angle
+   the two bands give it, so those grow as a BLOCK -- width capped, height
+   following the band aspect they have today -- rather than stretching into a
+   letterbox that would quietly re-angle the reference line. */
+let PLOT_W = 320;
+const SQUARE_MAX = 560;
+function plotWidth(){
+  const r = $("rail");
+  if (!r) return 320;
+  const cs = getComputedStyle(r);
+  const w = r.clientWidth - parseFloat(cs.paddingLeft || 0)
+                          - parseFloat(cs.paddingRight || 0);
+  return w > 40 ? Math.round(w) : 320;          // 0 while the rail is display:none
+}
+/* Height for a 1:1 plot: keep the BAND's aspect exactly, not the viewBox's.
+   The gutters hold 9px type and must stay the same number of px at any size,
+   so scaling the whole box would drift the band and tilt the diagonal. */
+function squareBox(w0, h0, pl, pr, pt, pb){
+  const W = Math.min(PLOT_W, SQUARE_MAX);
+  const band = (h0 - pt - pb) / (w0 - pl - pr);
+  return [W, Math.round((W - pl - pr) * band + pt + pb)];
+}
+
+async function showGauge(i, quiet){
   /* Clicking a gauge is a request for this panel in another form -- filling it
      is the only thing showGauge does -- so a closed panel opens rather than
      swallowing the click and fetching into something nobody can see.
@@ -1199,14 +1410,26 @@ async function showGauge(i){
   if ($("stage").classList.contains("railopen")) draw();
   else setRail(true);
   const rail = $("rail");
-  rail.innerHTML = '<p class="empty">loading…</p>';
+  /* A width change repaints through here too. That is a redraw of something
+     already on screen, not a new request, so it neither blanks the panel to
+     "loading" nor throws the reader back to the top of it. */
+  const keepTop = quiet ? rail.scrollTop : 0;
+  if (!quiet) rail.innerHTML = '<p class="empty">loading…</p>';
   let g = {};
   try { g = await (await fetch(`/api/gauge?gid=${D.cols.gid[i]}`)).json(); }
   catch (e) { rail.innerHTML = '<p class="empty">could not load this gauge</p>'; return; }
 
+  PLOT_W = plotWidth();                  // every chart below is drawn at this
+
   const row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
-  const yrs = g.days_since_last === null ? "—"
-        : (g.days_since_last/365.25).toFixed(1) + " yr ago";
+  /* There is deliberately no "Last reading" row: the Record row already ends on
+     last_day, so a second row carried the same date twice. It is not shown as an
+     interval either — days_since_last is a date_diff against the date the map was
+     BUILT (s9_gauge_map.py), so "1.2 yr ago" is wrong by however long this run has
+     been on the air and gets wronger every day it is served. The question behind
+     the row was whether the record reaches some event the reader has in mind, and
+     Record answers that. (The recency map layer still reads days_since_last and
+     inherits that drift; it is a colour ramp, not a label.) */
 
   let html = `<h2>${g.station_name || g.river_name || "Gauge " + g.gid}</h2>
     <div class="st">${g.provider || "—"}${g.country ? " · " + g.country : ""} ·
@@ -1244,7 +1467,6 @@ async function showGauge(i){
     ${row("Completeness", g.completeness === null ? "—"
             : (g.completeness*100).toFixed(0) + "%")}
     ${row("Days with a reading", (g.days_with_data||0).toLocaleString())}
-    ${row("Last reading", yrs)}
     ${row("Reaches the archive", g.covers_archive === null ? "—"
             : (g.covers_archive ? "yes" : "no"))}
     </dl></section>`;
@@ -1264,12 +1486,19 @@ async function showGauge(i){
 
   if (g.fit_nyears){
     html += `<section><h3>Its own flood levels</h3><dl class="kv">
-      ${row("Annual maxima", g.fit_nyears + " yr (tier " + (g.fit_tier_all||"—") + ")")}
+      ${row("Annual maxima", g.fit_nyears + " yr")}
       ${row("RP2", fmt(g.rp2,1," m³/s"))}
       ${row("RP10", fmt(g.rp10,1," m³/s"))}
       ${row("RP100", fmt(g.rp100,1," m³/s"))}
       </dl><div class="hint">Fitted Gumbel, method of moments, on this gauge's own
-      record — the same method RFS uses, so the two are comparable.</div></section>`;
+      record — the same method RFS uses, so the two are comparable.
+      ${g.fit_tier_all === "A"
+        ? `Its ${g.fit_nyears} annual maxima clear the 20 this evaluation asks for
+           before it trusts a fitted level.`
+        : g.fit_tier_all === "B"
+        ? `Its ${g.fit_nyears} annual maxima fall short of the 20 this evaluation
+           asks for before it trusts a fitted level, so read these as indicative.`
+        : ""}</div></section>`;
   }
 
   if (g.grid_pairs){
@@ -1302,7 +1531,7 @@ async function showGauge(i){
         const share = rc.map(x => x / tot), uni = 1 / m;
         html += `<div style="margin-top:14px"><h3>Rank histogram, this gauge</h3>`
           + chartBar({
-              w: 400, h: 190, v: share, hi: Math.max(...share, uni * 2),
+              w: PLOT_W, h: 190, v: share, hi: Math.max(...share, uni * 2),
               title: "Rank histogram for this gauge",
               xlab: "rank of the observation among the 51 members",
               ylab: "share of days", ref: uni,
@@ -1379,7 +1608,8 @@ async function showGauge(i){
                 on single cases. 3,115 of 13,344 scored gauges clear the bar.</div>
             </div></div>`;
         } else {
-        const W = 400, H = 300, pl = 54, pr = 16, pt = 14, pb = 44;
+        const pl = 54, pr = 16, pt = 14, pb = 44;
+        const [W, H] = squareBox(400, 300, pl, pr, pt, pb);
         const pts = bins.map(([n, e, sp]) => n ? {p: sp / n, o: e / n, n} : null)
                         .filter(Boolean);
         // Zoom to the data. A per-gauge curve can reach 100% on two cases, so
@@ -1414,7 +1644,8 @@ async function showGauge(i){
             <span><i class="dash"></i>perfect reliability</span>
             <span><i class="sq" style="background:#eb6834"></i>this gauge's base rate</span>
           </div>
-          <svg class="cht" viewBox="0 0 ${W} ${H}" role="img"
+          <svg class="cht" style="max-width:${W}px" viewBox="0 0 ${W} ${H}"
+               role="img"
                aria-label="Reliability diagram at RP2 for this gauge">
             ${grid}
             <line x1="${pl}" y1="${pt}" x2="${pl}" y2="${H-pb}" stroke="#c3ccdc"/>
@@ -1535,6 +1766,7 @@ async function showGauge(i){
     }
     rail.appendChild(el);
   } catch (e) { /* the panel is optional; the rail is still useful without it */ }
+  if (quiet) rail.scrollTop = keepTop;
 }
 
 /* Why a gauge carries no ensemble panel. The panel is NOT gated on a flood --
@@ -1592,7 +1824,8 @@ function boxPanel(d, mode){
   if (cases.length < 3)
     return tabs + `<div class="empty">Too few scored cases at this gauge to draw
       the ensemble panel${pct ? " on this scale" : ""}.</div>`;
-  const W = 330, H = 300, pl = 46, pr = 12, pt = 10, pb = 40;
+  const pl = 46, pr = 12, pt = 10, pb = 40;
+  const [W, H] = squareBox(330, 300, pl, pr, pt, pb);
   const all = cases.flat();
   const lo = pct ? 0 : Math.min(...all), hi = pct ? 100 : Math.max(...all);
   const L = v => pct ? v : Math.log10(Math.max(v, lo));
@@ -1644,7 +1877,8 @@ function boxPanel(d, mode){
       <span><i style="background:#6da7ec"></i>full range</span>
       <span><i class="dash"></i>1:1</span>
     </div>
-    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Ensemble forecasts against observations">
+    <svg class="cht" style="max-width:${W}px" viewBox="0 0 ${W} ${H}" role="img"
+         aria-label="Ensemble forecasts against observations">
       <line x1="${pl}" y1="${H-pb}" x2="${W-pr}" y2="${H-pb}" stroke="#c3ccdc"/>
       <line x1="${pl}" y1="${pt}" x2="${pl}" y2="${H-pb}" stroke="#c3ccdc"/>
       ${ticks.map(v=>`<text x="${X(v).toFixed(1)}" y="${H-pb+13}" font-size="9.5"
@@ -1702,7 +1936,13 @@ function spark(arr, title, xlab, ylab, how, rungs, xticks, domain){
   // tick values are right-aligned to end at pl-5, so neither can reach the
   // other. h grew with pl because the title is set along the PLOT band, and
   // "share of floods" at 9px needs about 67px of it.
-  const w = 320, h = 112, pl = 48, pb = 30, pt = 8, pr = xticks ? 20 : 6;
+  /* Height grows with width, but far slower: a lead-day series stretched to
+     1,100px against an unchanged 74px band reads as a flat wire, and the
+     vertical axis is where the metric actually lives. Capped so the chart
+     cannot push the rest of the panel off the screen. */
+  const w = PLOT_W,
+        h = Math.round(112 + Math.min(88, Math.max(0, (w - 320) * 0.14)));
+  const pl = 48, pb = 30, pt = 8, pr = xticks ? 20 : 6;
   const ym = (pt + h - pb) / 2;
   const vals = arr.map(v => (v === null || v === undefined) ? null : v);
   const good = vals.filter(v => v !== null);
@@ -3457,8 +3697,8 @@ crpss_retro: {
    A layer absent from this table is a gauge PROPERTY, not a metric, and
    correctly gets no derivation. */
 const LAYER_DOC = {
-  grid_crpss: "crpss", crpss_retro: "crpss_retro", grid_crpss_retro: "crpss_retro",
-  grid_rpss: "rpss", rpss_by_lead: "rpss",
+  grid_crpss: "crpss", grid_crpss_retro: "crpss_retro",
+  grid_rpss: "rpss",
   grid_spread_ratio: "spread_ratio", grid_bss_rp2: "bss",
   grid_rank_above: "rank", grid_rank_below: "rank",
   skill_horizon: "skill_horizon", mapte_h: "peak_timing",
@@ -3566,7 +3806,10 @@ function renderSummary(){
     .sort((a, b) => b.n - a.n).slice(0, 30);
   const maxN = Math.max(...list.map(r => r.n), 1);
   const numeric = L.kind !== "cat";
-  const groups = [...new Set(LAYERS.map(l => l.g))];
+  /* By group AND sample here: this picker is flat, with no second control to
+     separate them, so two layers that share a name (CRPSS vs the retrospective
+     is scored on both samples) would otherwise be two identical options. */
+  const groups = [...new Set(LAYERS.filter(pickable).map(gsLabel))];
 
   el.innerHTML = `
     <div class="card">
@@ -3577,7 +3820,7 @@ function renderSummary(){
            flex-wrap:wrap; align-items:flex-end">
         <div class="ctl"><label for="grpMetric">Metric</label>
           <select id="grpMetric">${groups.map(g =>
-            `<optgroup label="${g}">${LAYERS.filter(l => l.g === g).map(l =>
+            `<optgroup label="${g}">${LAYERS.filter(l => gsLabel(l) === g && pickable(l)).map(l =>
               `<option value="${l.k}"${l.k === grpKey ? " selected" : ""}>${l.n}</option>`
             ).join("")}</optgroup>`).join("")}</select></div>
         <div class="ctl"${L.axis === "lead" ? "" : " hidden"}>
@@ -3632,16 +3875,24 @@ function median(a){
 
 /* -------------------------------------------------------------------- wire */
 function buildLayerPicker(){
-  const groups = [...new Set(LAYERS.map(l => l.g))];
+  const groups = [...new Set(LAYERS.filter(pickable).map(l => l.g))];
   $("group").innerHTML = groups.map(g => `<option value="${g}">${g}</option>`).join("");
   $("group").value = layer.g;
   fillLayers();
 }
 function fillLayers(){
   const g = $("group").value;
-  const mine = LAYERS.filter(l => l.g === g);
-  $("layer").innerHTML = mine.map(l =>
-    `<option value="${l.k}">${l.n}</option>`).join("");
+  const mine = LAYERS.filter(l => l.g === g && pickable(l));
+  /* Grouped by the distinct samples in order, NOT by runs of them: the two
+     counting layers sit after the every-day block in the array, and a run-based
+     split would draw "Flood windows" twice. */
+  const samples = [...new Set(mine.map(l => l.s).filter(Boolean))];
+  const opt = l => `<option value="${l.k}">${l.n}</option>`;
+  $("layer").innerHTML = samples.length
+    ? samples.map(sm => `<optgroup label="${sm}">${
+        mine.filter(l => l.s === sm).map(opt).join("")}</optgroup>`).join("")
+      + mine.filter(l => !l.s).map(opt).join("")
+    : mine.map(opt).join("");
   if (!mine.find(l => l.k === layer.k)) layer = mine[0];
   $("layer").value = layer.k;
   onLayer();
@@ -3761,6 +4012,13 @@ for (const [id, key] of [["fAssigned","assigned"],["fScored","scored"],
     afterFilterChange();
   };
 }
+$("fStreams").onclick = e => {
+  SV.on = e.currentTarget.getAttribute("aria-pressed") !== "true";
+  e.currentTarget.setAttribute("aria-pressed", String(SV.on));
+  if (!SV.on){ SV.img = null; SV.box = null; SV.pending = null; }
+  draw(); if (SV.on) requestStreams();
+};
+
 $("reset").onclick = () => {
   filt = {assigned:true, scored:false, grid:false, discharge:false, minev:0};
   $("fAssigned").setAttribute("aria-pressed","true");
@@ -3771,8 +4029,8 @@ $("reset").onclick = () => {
   fit(); renderLegend();
   if ($("summary").classList.contains("on")) renderSummary();
 };
-$("zin").onclick = () => { view.s *= 1.5; draw(); };
-$("zout").onclick = () => { view.s /= 1.5; draw(); };
+$("zin").onclick = () => { view.s *= 1.5; draw(); scheduleStreams(); };
+$("zout").onclick = () => { view.s /= 1.5; draw(); scheduleStreams(); };
 $("zfit").onclick = fit;
 
 /* ---- a draggable rail ---------------------------------------------------
@@ -3781,6 +4039,19 @@ $("zfit").onclick = fit;
    landing where the cursor is. Dragging fires far faster than the map can
    redraw 94,409 points, so moves are collapsed to one redraw per frame. */
 const RAIL_KEY = "gaugeMapRailWidth", RAIL_MIN = 260, RAIL_DEFAULT = 360;
+/* Charts are drawn at the panel's width, so a width change has to redraw them
+   -- but only once the width has settled. Dragging fires per frame and each
+   repaint rebuilds the whole panel, so this coalesces; it is deliberately
+   NOT called from the per-frame drag handler, which already owes the map a
+   redraw of 94,409 points. */
+let railPaint = 0;
+function repaintRail(){
+  clearTimeout(railPaint);
+  railPaint = setTimeout(() => {
+    if (picked !== null && $("stage").classList.contains("railopen"))
+      showGauge(picked, true);
+  }, 120);
+}
 function railMax(){
   const w = $("stage").getBoundingClientRect().width;
   return w > 0 ? Math.max(RAIL_MIN, w - 320) : 10000;   // 0 while hidden: do not clamp
@@ -3819,11 +4090,11 @@ function setRailWidth(w, save){
     document.body.classList.remove("resizing");
     if (frame) { cancelAnimationFrame(frame); frame = 0; }
     setRailWidth(pending || $("rail").getBoundingClientRect().width, true);
-    resize();
+    resize(); repaintRail();
   };
   grip.addEventListener("pointerup", stop);
   grip.addEventListener("pointercancel", stop);
-  grip.ondblclick = () => { setRailWidth(RAIL_DEFAULT, true); resize(); };
+  grip.ondblclick = () => { setRailWidth(RAIL_DEFAULT, true); resize(); repaintRail(); };
   grip.onkeydown = e => {                      // keyboard: left widens the rail
     const step = e.shiftKey ? 48 : 12;
     const now = $("rail").getBoundingClientRect().width;
@@ -3831,7 +4102,7 @@ function setRailWidth(w, save){
     else if (e.key === "ArrowRight") setRailWidth(now - step, true);
     else if (e.key === "Home")       setRailWidth(RAIL_DEFAULT, true);
     else return;
-    e.preventDefault(); resize();
+    e.preventDefault(); resize(); repaintRail();
   };
 })();
 /* ---- opening and closing the rail ---------------------------------------
@@ -3853,7 +4124,7 @@ $("railtab").onclick = () =>
 addEventListener("resize", () => {             // the canvas never followed the window
   if ($("stage").classList.contains("off")) return;
   if ($("rail").getBoundingClientRect().width > railMax()) setRailWidth(railMax(), true);
-  resize();
+  resize(); repaintRail();
 });
 $("tabMap").onclick = () => {
   $("tabMap").setAttribute("aria-pressed","true");
@@ -3889,7 +4160,7 @@ cv.addEventListener("mousemove", e => {
     if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
     view.x = drag.vx - dx / view.s;
     view.y = drag.vy + dy / view.s;
-    draw();
+    draw(); scheduleStreams();
     $("tip").style.display = "none";
     return;
   }
@@ -3917,7 +4188,7 @@ cv.addEventListener("wheel", e => {
   view.s *= k;
   view.x = lon - (e.offsetX - (cv.width/devicePixelRatio)/2) / view.s;
   view.y = lat + (e.offsetY - (cv.height/devicePixelRatio)/2) / view.s;
-  draw();
+  draw(); scheduleStreams();
 }, {passive:false});
 addEventListener("resize", resize);
 
