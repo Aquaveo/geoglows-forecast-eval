@@ -66,7 +66,18 @@ RELIABILITY = GRID_DIR / "reliability_grid.parquet"
 # one gauge at a time, so it is read per request like the rank histogram.
 RELIABILITY_GAUGE = GRID_DIR / "reliability_gauge.parquet"
 SCORES_GRID = GRID_DIR / "scores_grid.parquet"
+# The MODEL's return-period ladder, fitted on the reach's own simulated annual
+# maxima by stage 2b with the app's Gumbel, keyed by river_id. The gauge's
+# ladder lives in inventory.parquet beside each event; this is the other half
+# of the split-threshold convention the scorer uses, and the hydrograph draws
+# both so the reader can see which line is being judged against which.
+SIM_RP = C.OUT / "sim_return_periods.parquet"
 CRPSS_RETRO = GRID_DIR / "crpss_retro.parquet"
+# Stage 5k: the same reference for the two CATEGORY scores. RPS of a point
+# forecast over ordered bands is |band(x) - band(y)| and its Brier score is 1
+# when it disagrees, which is what lets a deterministic run stand in a
+# denominator here as it does for CRPS.
+RETRO_CAT = GRID_DIR / "retro_cat_refs.parquet"
 # The flood-window twin of the above. This one IS a product of the event run,
 # so it sits beside gauge_map.parquet rather than in the grid directory, but it
 # is still joined at serve time for the same reason: re-scoring the events
@@ -121,8 +132,14 @@ ARRAY_COLS_LEVEL = ["events_by_level", "any_crossed_by_level",
                     # group median built on them came out empty.
                     "csi", "pod", "far"]
 # Enum-coded: the page gets integer codes plus one list of the distinct values.
+# fit_tier_all rides here so the page can FILTER on it, not just print it in
+# the detail panel: A means the gauge's Gumbel had at least 20 annual maxima
+# behind it, B means it had at least 2. It bears on the return-period ladder
+# and therefore on RPSS and the Brier score, and on nothing else -- CRPSS and
+# the spread ratio are computed on raw discharge and never touch a return
+# level.
 ENUM_COLS = ["measures", "shareable", "river_status", "grade", "country",
-             "provider", "fc_tier", "strm_order"]
+             "provider", "fc_tier", "fit_tier_all", "strm_order"]
 
 _payload: bytes | None = None
 _meta: dict = {}
@@ -314,6 +331,50 @@ def build_payload() -> bytes:
     else:
         print(f"  no {CRPSS_RETRO.name} -- the retrospective CRPSS layer "
               "will be empty")
+
+    # RPSS and the Brier skill score against the same reference, so that every
+    # skill score on the map divides by the same thing. The numerator comes
+    # from the grid scorer and the denominator from stage 5k; both are summed
+    # over the gauge-leads the retrospective reaches, which is a shade fewer
+    # than the forecast was scored on.
+    #
+    # THE REFERENCE IS WEAKER THAN CLIMATOLOGY HERE, which is the opposite of
+    # the usual worry about a deterministic reference in category space.
+    # Measured: 0.0222 RPS per day against climatology's 0.0132. The
+    # retrospective lands in the observed band on 98.29% of days, but it bands
+    # on the MODEL's ladder while the observation bands on the GAUGE's, and the
+    # two disagree often enough to carry a denominator.
+    sc["grid_rpss_retro"] = [None] * len(scored)
+    sc["grid_bss_rp2_retro"] = [None] * len(scored)
+    if RETRO_CAT.exists() and SCORES_GRID.exists():
+        cdf = con.execute(f"""
+            select r.gid,
+                   sum(g.rps)      as num_rps,
+                   sum(r.sum_rps_retro) as den_rps,
+                   sum(g.bs_rp2)   as num_bs,
+                   sum(r.sum_bs_retro)  as den_bs
+              from read_parquet('{RETRO_CAT}') r
+              join read_parquet('{SCORES_GRID}') g
+                on g.gid = r.gid and g.lead = r.lead
+             where r.n_retro > 0
+             group by r.gid""").df()
+        spos = {int(g): i for i, g in enumerate(sdf.gid)}
+        hr = hb = 0
+        for row in cdf.itertuples(index=False):
+            i = spos.get(int(row.gid))
+            if i is None:
+                continue
+            if np.isfinite(row.den_rps) and row.den_rps > 0:
+                sc["grid_rpss_retro"][i] = r4(1.0 - row.num_rps / row.den_rps)
+                hr += 1
+            if np.isfinite(row.den_bs) and row.den_bs > 0:
+                sc["grid_bss_rp2_retro"][i] = r4(1.0 - row.num_bs / row.den_bs)
+                hb += 1
+        print(f"  RPSS vs the retrospective on {hr:,} gauges, "
+              f"Brier skill on {hb:,}")
+    else:
+        print(f"  no {RETRO_CAT.name} -- run s5k_retro_cat_refs.py; the "
+              "retrospective RPSS and Brier layers will be empty")
 
     # The same question asked inside the flood windows (stage 5g). The
     # every-day layer above and this one disagree in SIGN against climatology
@@ -528,8 +589,13 @@ def gauge_boxes(gid: int) -> dict:
 # Counts are counts. r4 rounds to four significant figures, which turns
 # 1,917,252 forecast-observation pairs into 1,917,000 -- fine for a score,
 # wrong for the sample size the reader uses to judge it.
+# Names in here are integers and are emitted whole. Everything else goes
+# through r4(), which keeps FOUR SIGNIFICANT FIGURES -- fine for a score,
+# wrong for a tally: a count of 22,286 gauges would be shipped as 22,290.
 COUNTS = {"gauges", "pairs", "n", "events", "bss_n", "flooded", "rpss_trivial",
           "rpss_noref", "rpss_scored_dry",
+          "crpss_retro_gauges", "crpss_retro_pairs",
+          "rpss_retro_gauges", "bss_retro_gauges",
           "lead", "n_ref", "rps_n", "runs", "rp", "d", "gauges_limb"}
 
 
@@ -756,6 +822,153 @@ def overview() -> dict:
     base = pooled.get("base") or 0.0
     pooled["bss"] = (1 - pooled["bs"] / (base * (1 - base))
                      if 0 < base < 1 and pooled.get("bs") is not None else None)
+
+    # -- the same CRPS against the retrospective instead of climatology ----
+    #
+    # The Summary tab reports ONE CRPSS and it is this one, so that it matches
+    # the single CRPSS layer the map draws. Same numerator, different
+    # denominator: the forecast's CRPS against the absolute error of the same
+    # model driven by reanalysis. The CRPS of a deterministic point forecast IS
+    # its absolute error, which is the only reason a one-member reference can
+    # stand inside a CRPS skill score at all.
+    #
+    # The reference is most of the answer. Against the gauge's own climatology
+    # the score is dominated by the model's standing error at the reach, which
+    # the forecast inherits and cannot fix; this reference holds that constant
+    # and scores what the weather forecast added. Climatology is also the far
+    # harder opponent in absolute terms -- 25.4 cumecs of CRPS against the
+    # reanalysis run's 57.5 -- which is the whole of the sign change.
+    #
+    # n == n_retro on every row of this table (measured: 334,305 of 334,305),
+    # so numerator and denominator are sums over the same days, and the join
+    # below carries crps_fair for exactly those days rather than for a wider
+    # set. The join keeps 333,875 gauge-lead cells of the grid's 335,489: the
+    # rest are cells the retrospective does not reach, and that is why the
+    # Gauges count on this score is short of the one beside it.
+    head["crpss_retro_gauges"] = None
+    for k in ("crpss_retro_med", "crps_on_retro_med", "crps_retro_med"):
+        head[k] = None
+    for k in ("crpss_retro", "crps_on_retro_abs", "crps_retro_abs"):
+        pooled[k] = None
+    if CRPSS_RETRO.exists():
+        rsql = f"""
+          select gid, cast(lead as integer) as lead,
+                 n_retro, sum_crps_on_retro as crps_on, sum_ae_retro as ae
+            from read_parquet('{CRPSS_RETRO}')
+           where n_retro > 0"""
+        rl = con.execute(f"""
+            with r as ({rsql}),
+                 gf as (select gid, cast(lead as integer) as lead, crps_fair
+                          from {f}),
+                 j as (select r.lead, r.n_retro, r.crps_on, r.ae, gf.crps_fair
+                         from r join gf on gf.gid = r.gid and gf.lead = r.lead)
+            select lead,
+                   count(*)                              as crpss_retro_gauges,
+                   sum(n_retro)                          as crpss_retro_pairs,
+                   1 - sum(crps_on)/nullif(sum(ae), 0)   as crpss_retro,
+                   1 - sum(crps_fair)/nullif(sum(ae), 0) as crpss_retro_fair,
+                   median(case when ae > 0 then 1 - crps_on/ae end)
+                                                         as crpss_retro_med
+              from j group by lead order by lead""").df()
+        by_lead["lead"] = by_lead["lead"].astype(int)
+        rl["lead"] = rl["lead"].astype(int)
+        by_lead = by_lead.merge(rl, on="lead", how="left")
+
+        rg = con.execute(f"""
+            with r as (
+              select gid, sum(n_retro) as n, sum(sum_crps_on_retro) as crps_on,
+                     sum(sum_ae_retro) as ae
+                from read_parquet('{CRPSS_RETRO}')
+               where n_retro > 0 group by gid)
+            select count(*)                                   as gauges,
+                   sum(n)                                     as pairs,
+                   sum(crps_on)/nullif(sum(n), 0)             as crps_on_abs,
+                   sum(ae)/nullif(sum(n), 0)                  as crps_retro_abs,
+                   1 - sum(crps_on)/nullif(sum(ae), 0)        as crpss,
+                   median(crps_on/nullif(n, 0))               as crps_on_med,
+                   median(ae/nullif(n, 0))                    as crps_retro_med,
+                   median(case when ae > 0 then 1 - crps_on/ae end) as crpss_med
+              from r""").df().iloc[0].to_dict()
+        head["crpss_retro_gauges"] = int(rg["gauges"])
+        head["crpss_retro_pairs"] = int(rg["pairs"])
+        head["crpss_retro_med"] = rg["crpss_med"]
+        head["crps_on_retro_med"] = rg["crps_on_med"]
+        head["crps_retro_med"] = rg["crps_retro_med"]
+        pooled["crpss_retro"] = rg["crpss"]
+        pooled["crps_on_retro_abs"] = rg["crps_on_abs"]
+        pooled["crps_retro_abs"] = rg["crps_retro_abs"]
+        print(f"  overview: CRPSS vs the retrospective on "
+              f"{int(rg['gauges']):,} gauges, pooled {rg['crpss']:+.4f}")
+
+    # -- and the two category scores against the same reference (stage 5k) --
+    head["rpss_retro_gauges"] = head["bss_retro_gauges"] = None
+    for k in ("rpss_retro_med", "bss_retro_med", "rps_retro_abs_med",
+              "bs_retro_abs_med"):
+        head[k] = None
+    for k in ("rpss_retro", "bss_retro", "rps_retro_abs", "bs_retro_abs",
+              "rps_on_retro_abs", "bs_on_retro_abs"):
+        pooled[k] = None
+    if RETRO_CAT.exists():
+        joined = f"""
+          select r.gid, r.lead, r.n_retro,
+                 g.rps as num_rps, r.sum_rps_retro as den_rps,
+                 g.bs_rp2 as num_bs, r.sum_bs_retro as den_bs
+            from read_parquet('{RETRO_CAT}') r
+            join {f} g on g.gid = r.gid and g.lead = r.lead
+           where r.n_retro > 0"""
+        cl = con.execute(f"""
+            with j as ({joined})
+            select lead,
+                   count(*)                                   as rpss_retro_gauges,
+                   1 - sum(num_rps)/nullif(sum(den_rps), 0)   as rpss_retro,
+                   1 - sum(num_bs)/nullif(sum(den_bs), 0)     as bss_retro,
+                   median(case when den_rps > 0
+                               then 1 - num_rps/den_rps end)  as rpss_retro_med,
+                   median(case when den_bs > 0
+                               then 1 - num_bs/den_bs end)    as bss_retro_med
+              from j group by lead order by lead""").df()
+        by_lead["lead"] = by_lead["lead"].astype(int)
+        cl["lead"] = cl["lead"].astype(int)
+        by_lead = by_lead.merge(cl, on="lead", how="left")
+
+        cg = con.execute(f"""
+            with j as ({joined}),
+                 per as (select gid, sum(n_retro) n, sum(num_rps) nr,
+                                sum(den_rps) dr, sum(num_bs) nb, sum(den_bs) db
+                           from j group by gid)
+            select count(*)                                    as gauges,
+                   sum(n)                                      as pairs,
+                   1 - sum(nr)/nullif(sum(dr), 0)              as rpss,
+                   1 - sum(nb)/nullif(sum(db), 0)              as bss,
+                   sum(nr)/nullif(sum(n), 0)                   as rps_fc,
+                   sum(dr)/nullif(sum(n), 0)                   as rps_ref,
+                   sum(nb)/nullif(sum(n), 0)                   as bs_fc,
+                   sum(db)/nullif(sum(n), 0)                   as bs_ref,
+                   median(case when dr > 0 then 1 - nr/dr end) as rpss_med,
+                   median(case when db > 0 then 1 - nb/db end) as bss_med,
+                   median(dr/nullif(n, 0))                     as rps_ref_med,
+                   median(db/nullif(n, 0))                     as bs_ref_med,
+                   count(case when dr > 0 then 1 end)          as n_rpss,
+                   count(case when db > 0 then 1 end)          as n_bss
+              from per""").df().iloc[0].to_dict()
+        head["rpss_retro_gauges"] = int(cg["n_rpss"])
+        head["bss_retro_gauges"] = int(cg["n_bss"])
+        head["rpss_retro_med"] = cg["rpss_med"]
+        head["bss_retro_med"] = cg["bss_med"]
+        head["rps_retro_abs_med"] = cg["rps_ref_med"]
+        head["bs_retro_abs_med"] = cg["bs_ref_med"]
+        pooled["rpss_retro"] = cg["rpss"]
+        pooled["bss_retro"] = cg["bss"]
+        pooled["rps_retro_abs"] = cg["rps_ref"]
+        pooled["bs_retro_abs"] = cg["bs_ref"]
+        pooled["rps_on_retro_abs"] = cg["rps_fc"]
+        pooled["bs_on_retro_abs"] = cg["bs_fc"]
+        print(f"  overview: RPSS vs the retrospective pooled "
+              f"{cg['rpss']:+.4f} on {int(cg['n_rpss']):,} gauges, "
+              f"Brier skill {cg['bss']:+.4f}")
+    else:
+        print(f"  no {CRPSS_RETRO.name} -- the Summary tab's CRPSS rows "
+              f"will read as blank")
 
     # -- the rank histogram, pooled over gauges, kept per lead -------------
     import numpy as np
@@ -1083,6 +1296,174 @@ def gauge_peakbox(gid: int) -> dict:
             "obs_q": r4(float(ev.obs_q.iloc[0])), "runs": runs}
 
 
+# ---------------------------------------------------------------- the event
+# hydrograph: the only place on this page where a forecast is drawn as a SERIES
+# rather than reduced to a score. Everything else here answers "how wrong"; this
+# answers "wrong how" -- too low, too late, too narrow -- which no scalar does.
+#
+# It is assembled at request time rather than precomputed because the pieces are
+# already on disk and joining them costs one click, not a stage:
+#
+#   inventory.parquet   the event window, its peak and the gauge's RP ladder
+#   observed.parquet    the observed series over that window
+#   fetch_plan.parquet  which init dates were fetched for this event, and at
+#                       which lead -- the ladder rungs
+#   extracts/*.npz      q[row] is (51, 120): 51 members, 120 three-hourly steps
+#
+# THE DAILY REDUCTION IS THE MEDIAN OF EACH EIGHT, which is what
+# s5c_score_grid.py scores. Taking the mean here instead would draw a hydrograph
+# that does not match the numbers beside it.
+
+_EV_LRU: dict = {}
+_EV_LRU_MAX = 6
+
+
+def _extract(date: str):
+    """(gid, eid, q) for one init date, with the last few kept in memory.
+
+    One .npz of the event run is about 3 MB and holds every event row that init
+    touched; a six-rung ladder means six of them per click. numpy cannot read a
+    single row out of a compressed member, so the whole array is decompressed
+    either way -- hence the cache, which makes a second look at the same gauge
+    free.
+    """
+    hit = _EV_LRU.get(date)
+    if hit is not None:
+        return hit
+    f = C.EXTRACTS / f"{date.replace('-', '')}.npz"
+    if not f.exists():
+        return None
+    z = np.load(f)
+    got = (z["gid"], z["eid"], z["q"])
+    if len(_EV_LRU) >= _EV_LRU_MAX:
+        _EV_LRU.pop(next(iter(_EV_LRU)))
+    _EV_LRU[date] = got
+    return got
+
+
+def gauge_events(gid: int) -> dict:
+    """Every scored event at one gauge, enough to label a picker and no more."""
+    if not C.INVENTORY.exists():
+        return {"ok": False, "why": "no inventory.parquet"}
+    con = duckdb.connect()
+    df = con.execute(f"""
+        select eid, start_day, end_day, peak, peak_day, rp_class,
+               rp2, rp5, rp10, duration_days
+          from read_parquet('{C.INVENTORY}')
+         where gid = {int(gid)}
+         order by peak_day""").df()
+    out = []
+    for r in df.itertuples(index=False):
+        out.append({
+            "eid": float(r.eid), "start_day": int(r.start_day),
+            "end_day": int(r.end_day), "peak": r4(r.peak),
+            "peak_day": int(r.peak_day),
+            "rp_class": None if pd.isna(r.rp_class) else int(r.rp_class),
+            "days": int(r.duration_days) if not pd.isna(r.duration_days) else None,
+        })
+    return {"ok": True, "gid": int(gid), "events": out}
+
+
+def event_hydrograph(gid: int, eid: float) -> dict:
+    """One event drawn: the observed series, and every run that forecast it."""
+    if not C.INVENTORY.exists() or not C.OBSERVED.exists():
+        return {"ok": False, "why": "the event run's tables are not on this host"}
+    con = duckdb.connect()
+    inv = con.execute(f"""
+        select start_day, end_day, peak, peak_day, rp2, rp5, rp10, rp25,
+               river_id
+          from read_parquet('{C.INVENTORY}')
+         where gid = {int(gid)} and eid = {float(eid)}""").df()
+    if not len(inv):
+        return {"ok": False, "why": "no such event at this gauge"}
+    iv = inv.iloc[0]
+
+    obs = con.execute(f"""
+        select day, discharge from read_parquet('{C.OBSERVED}')
+         where gid = {int(gid)} and eid = {float(eid)} order by day""").df()
+    # A gap in the gauge's record is a HOLE, not a zero and not a bridge: the
+    # series is sent on a dense day axis with null where nothing was reported,
+    # so the page can break the line rather than draw through the gap.
+    obs_lo = int(obs.day.min()) if len(obs) else int(iv.start_day)
+    obs_hi = int(obs.day.max()) if len(obs) else int(iv.end_day)
+    oq: list = [None] * (obs_hi - obs_lo + 1)
+    for d, q in zip(obs.day, obs.discharge):
+        oq[int(d) - obs_lo] = r4(q)
+
+    runs = []
+    if C.PLAN.exists() and C.EXTRACTS.exists():
+        plan = con.execute(f"""
+            select date, lead from read_parquet('{C.PLAN}')
+             where gid = {int(gid)} and eid = {float(eid)}
+             order by lead""").df()
+        for r in plan.itertuples(index=False):
+            got = _extract(str(r.date))
+            if got is None:
+                continue
+            g, e, q = got
+            sel = np.where((g == int(gid)) & (np.isclose(e, float(eid))))[0]
+            if not sel.size:
+                continue
+            # (51, 120) -> (51, 15) by the median of each eight, the same
+            # reduction the scorer uses.
+            daily = np.nanmedian(
+                q[sel[0]].reshape(C.N_MEMBERS, 15, 8), axis=2)
+            if not np.isfinite(daily).any():
+                continue
+            # Seven percentiles per day is the whole ensemble as far as a chart
+            # is concerned, and it is 105 numbers instead of 765.
+            pct = np.nanpercentile(daily, [0, 10, 25, 50, 75, 90, 100], axis=0)
+            init_day = int(iv.peak_day) - int(r.lead)
+            runs.append({
+                "lead": int(r.lead), "init": str(r.date), "init_day": init_day,
+                "p": [[r4(float(v)) for v in col] for col in pct.T],
+            })
+    return {
+        "ok": True, "gid": int(gid), "eid": float(eid),
+        "start_day": int(iv.start_day), "end_day": int(iv.end_day),
+        "peak": r4(iv.peak), "peak_day": int(iv.peak_day),
+        "levels": {k: r4(iv[k]) for k in ("rp2", "rp5", "rp10", "rp25")},
+        "model_levels": _model_levels(con, iv),
+        "obs_day0": obs_lo, "obs": oq,
+        "members": C.N_MEMBERS, "runs": runs,
+    }
+
+
+def _model_levels(con, iv) -> dict:
+    """The reach's own return levels, for the same rungs as the gauge's.
+
+    Returned separately rather than merged, because they are NOT interchangeable:
+    the observation is banded on the gauge's ladder and the forecast on this one
+    everywhere in the scorer, and the gap between the two is a real part of why
+    the category scores read as they do.
+
+    The gap is wide and it is NOT one-directional, which is the reason to draw
+    both rather than quote a correction factor. Over the 13,955 gauges carrying
+    both ladders the median model RP2 is 0.74 of the gauge's -- so the gauge's
+    bar is the higher one about 1.35x as often as not -- but the tenth
+    percentile of that ratio is 0.28 and the ninetieth is 2.66, and on 5,056
+    gauges, over a third, the MODEL's bar is the higher. A flood can clear one
+    and not the other in either direction.
+    """
+    rid = getattr(iv, "river_id", None)
+    if rid is None or not SIM_RP.exists():
+        return {}
+    try:
+        got = con.execute(
+            f"select sim_rp2, sim_rp5, sim_rp10, sim_rp25 "
+            f"from read_parquet('{SIM_RP}') where river_id = ? limit 1",
+            [int(rid)]).fetchone()
+    except Exception:
+        return {}
+    if not got:
+        return {}
+    out = {}
+    for k, v in zip(("rp2", "rp5", "rp10", "rp25"), got):
+        if v is not None and np.isfinite(v):
+            out[k] = r4(float(v))
+    return out
+
+
 def gauge_detail(gid: int) -> dict:
     """Everything about one gauge, including the strings the payload leaves out."""
     con = duckdb.connect()
@@ -1150,6 +1531,54 @@ def gauge_detail(gid: int) -> dict:
             num, den = float(got[0]), float(got[1])
             if np.isfinite(num) and np.isfinite(den) and den > 0:
                 out["grid_crpss_retro"] = r4(1.0 - num / den)
+
+    # The lead slices of the two every-day scores, served here rather than
+    # carried in the opening payload: two arrays of 15 for 22,287 gauges is
+    # several megabytes nobody has asked for until they click a gauge.
+    #
+    # An earlier comment on the page claimed stage 5e keeps one pooled
+    # numerator and denominator per gauge and so could not supply a lead
+    # curve. That was wrong -- crpss_retro.parquet is keyed (gid, lead), as is
+    # stage 5k's table -- and the curves below are the correction.
+    def _by_lead(sql, params):
+        try:
+            d = con.execute(sql, params).df()
+        except Exception:
+            return None
+        if not len(d):
+            return None
+        span = [None] * 15
+        for r in d.itertuples(index=False):
+            li = int(r.lead)
+            if 0 <= li < 15 and r.den and np.isfinite(r.den) and r.den > 0:
+                span[li] = r4(1.0 - float(r.num) / float(r.den))
+        return span if any(v is not None for v in span) else None
+
+    if CRPSS_RETRO.exists():
+        out["grid_crpss_retro_by_lead"] = _by_lead(
+            "select lead, sum(sum_crps_on_retro) as num, "
+            f"sum(sum_ae_retro) as den from read_parquet('{CRPSS_RETRO}') "
+            "where gid = ? group by lead", [gid])
+    if RETRO_CAT.exists() and SCORES_GRID.exists():
+        out["grid_rpss_retro_by_lead"] = _by_lead(
+            f"""select r.lead, sum(g.rps) as num,
+                       sum(r.sum_rps_retro) as den
+                  from read_parquet('{RETRO_CAT}') r
+                  join read_parquet('{SCORES_GRID}') g
+                    on g.gid = r.gid and g.lead = r.lead
+                 where r.gid = ? and r.n_retro > 0 group by r.lead""", [gid])
+        got = con.execute(
+            f"""select sum(g.rps), sum(r.sum_rps_retro),
+                       sum(g.bs_rp2), sum(r.sum_bs_retro)
+                  from read_parquet('{RETRO_CAT}') r
+                  join read_parquet('{SCORES_GRID}') g
+                    on g.gid = r.gid and g.lead = r.lead
+                 where r.gid = ? and r.n_retro > 0""", [gid]).fetchone()
+        if got:
+            if got[1] and float(got[1]) > 0:
+                out["grid_rpss_retro"] = r4(1.0 - float(got[0]) / float(got[1]))
+            if got[3] and float(got[3]) > 0:
+                out["grid_bss_rp2_retro"] = r4(1.0 - float(got[2]) / float(got[3]))
 
     # Likewise the flood-window version, plus its lead slice -- the panel draws
     # that as a sparkline beside the climatology one, and the gap between the
@@ -1265,6 +1694,25 @@ class Handler(SimpleHTTPRequestHandler):
                 self.send_error(400, "gid must be an integer")
                 return
             body = json.dumps(gauge_boxes(gid), allow_nan=False).encode()
+            self._send(body, "application/json")
+            return
+        if u.path in ("/api/events", "/api/event"):
+            q = parse_qs(u.query)
+            try:
+                gid = int(q.get("gid", [""])[0])
+            except ValueError:
+                self.send_error(400, "gid must be an integer")
+                return
+            if u.path == "/api/events":
+                body = json.dumps(gauge_events(gid), allow_nan=False).encode()
+            else:
+                try:
+                    eid = float(q.get("eid", [""])[0])
+                except ValueError:
+                    self.send_error(400, "eid must be a number")
+                    return
+                body = json.dumps(event_hydrograph(gid, eid),
+                                  allow_nan=False).encode()
             self._send(body, "application/json")
             return
         if u.path == "/api/gauge":
