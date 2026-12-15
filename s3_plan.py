@@ -41,12 +41,12 @@ EPOCH = dt.date(1970, 1, 1)
 
 def build_plan(ladder: str, tiers: tuple[str, ...], min_rp: int,
                complete_only: bool, include_overlong: bool,
-               include_clipped: bool = False):
+               include_clipped: bool = False, min_years: float = 0.0):
     arch_start, arch_end, have = F.archive_bounds()
     leads = C.LADDERS[ladder]
 
     cols = ["gid", "eid", "river_id", "start_day", "end_day", "rp_class",
-            "tier", "obs_days", "window_days", "overlong"]
+            "tier", "nyears", "obs_days", "window_days", "overlong"]
     # Added by a later stage 1; tolerated as missing so an older inventory still
     # plans, just without the clipped-onset filter.
     have_clipped = "onset_clipped" in pq.read_schema(C.INVENTORY).names
@@ -63,7 +63,27 @@ def build_plan(ladder: str, tiers: tuple[str, ...], min_rp: int,
     kept = skipped_unmapped = skipped_filter = 0
     skipped_clipped = no_init = 0
     for e in inv:
-        if e["tier"] not in tiers or e["rp_class"] < min_rp:
+        if e["rp_class"] < min_rp:
+            skipped_filter += 1
+            continue
+        if min_years > 0:
+            # PER-RUNG, not per-gauge. The published convention in flood
+            # frequency analysis is not to extrapolate a fitted curve much
+            # beyond twice the record length, with a floor of about ten years
+            # below which the fit is not worth making at all. A gauge is
+            # therefore admitted at the rung its own record supports, instead
+            # of being admitted or refused whole on a single 20-maxima cut.
+            #
+            # It cuts both ways and that is the point. A fifteen-year gauge
+            # that --tiers A refuses entirely is good to RP30 and contributes
+            # at RP2; a twenty-five-year gauge that --tiers A trusts to RP100
+            # is only good to RP50 and is refused at the top of the ladder.
+            need = max(min_years, e["rp_class"] / 2.0)
+            ny = e.get("nyears")
+            if ny is None or ny < need:
+                skipped_filter += 1
+                continue
+        elif e["tier"] not in tiers:
             skipped_filter += 1
             continue
         # An event whose flood began before the archive opened reports the window
@@ -121,6 +141,15 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--ladder", default=C.DEFAULT_LADDER, choices=sorted(C.LADDERS))
     ap.add_argument("--tiers", default="A", help="comma-separated, e.g. A or A,B")
+    ap.add_argument("--min-years", type=float, default=0.0,
+                    help="replace --tiers with a per-rung record-length floor: "
+                         "keep an event at RP R only where the gauge has at "
+                         "least max(MIN_YEARS, R/2) annual maxima. 10 is the "
+                         "published floor for attempting the fit at all.")
+    ap.add_argument("--out", default=None,
+                    help="write the plan here instead of over the run's "
+                         "fetch_plan.parquet, so a candidate plan can be "
+                         "diffed against the one the run was fetched from")
     ap.add_argument("--min-rp", type=int, default=2)
     ap.add_argument("--complete-only", action="store_true",
                     help="keep only events with a gap-free observed window")
@@ -135,7 +164,7 @@ def main() -> None:
     tiers = tuple(t.strip().upper() for t in args.tiers.split(","))
     rows, pairs, kept, unmapped, filtered, clipped, no_init = build_plan(
         args.ladder, tiers, args.min_rp, args.complete_only, args.include_overlong,
-        args.include_clipped,
+        args.include_clipped, args.min_years,
     )
     if args.max_events:
         seen, trimmed = set(), []
@@ -149,13 +178,17 @@ def main() -> None:
         pairs = {(r["chunk"], r["date"]) for r in rows}
         kept = len(seen)
 
-    pq.write_table(pa.Table.from_pylist(rows), C.PLAN)
+    pq.write_table(pa.Table.from_pylist(rows), args.out or C.PLAN)
 
     mb = C.CHUNK_MB
     bw = C.PLAN_RATE_MBPS
     gb = len(pairs) * mb / 1000
-    print(f"ladder {args.ladder} {C.LADDERS[args.ladder]}  tiers {','.join(tiers)}  "
+    gate = (f"min years max({args.min_years:g}, RP/2)" if args.min_years > 0
+            else f"tiers {','.join(tiers)}")
+    print(f"ladder {args.ladder} {C.LADDERS[args.ladder]}  {gate}  "
           f"min RP {args.min_rp}")
+    if args.out:
+        print(f"  written to          : {args.out}")
     print(f"  events planned      : {kept:,}")
     print(f"  events filtered out : {filtered:,}")
     print(f"  events unmapped     : {unmapped:,}")
@@ -170,7 +203,7 @@ def main() -> None:
     for r in rows:
         by_kind[r["kind"]] = by_kind.get(r["kind"], 0) + 1
     print(f"  by kind             : {by_kind}")
-    print(f"wrote {C.PLAN}")
+    print(f"wrote {args.out or C.PLAN}")
 
 
 if __name__ == "__main__":
