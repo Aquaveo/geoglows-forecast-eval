@@ -465,6 +465,9 @@ h3 .mexp::after{font-size:9.5px; margin-left:4px}
         <button class="chip" id="fScored" aria-pressed="false">Has a flood</button>
         <button class="chip" id="fGrid" aria-pressed="false">Scored every day</button>
         <button class="chip" id="fDiscg" aria-pressed="false">Has discharge</button>
+        <button class="chip" id="fTierA" aria-pressed="false"
+                title="only gauges whose Gumbel had 20 or more annual maxima behind it"
+                >Tier A fit only</button>
         <button class="chip" id="reset">Reset</button>
       </div>
     </div>
@@ -726,12 +729,32 @@ const LAYERS = [
   how:{src:"The crest positions of the same matched limbs.", op:"Per member, the number of whole days between its crest and the gauge's. It is integer days because the comparison runs on a daily grid, and it cannot see a peak outside the window.", per:"Mean across the members that have a limb, then median across runs.", by:"s5f_series_distance.py, joined at serve time"},
   note:"Mean absolute offset between the member's crest and the gauge's, in whole days; median gauge 1.10 d. Three limits, all of them real. It is integer days because the comparison runs on a daily grid, so it reads narrower than the peak box's 4.75-day member spread measured on the native three-hourly grid. It is censored by the window, since argmax cannot look outside it. And it is defined only where a limb exists, the same 8,268 gauges as amplitude. Use the peak box for any load-bearing timing claim; this one is corroboration."},
 
+ /* HIDDEN, not deleted. It is the loosest warning definition there is --
+    one member of 51 is enough -- so as a map it paints high nearly everywhere
+    and says more about the ensemble having 51 chances than about the forecast.
+    With the two share layers below it also hidden, the crossing family on the
+    map is now the warning-time layer alone, which at least carries a decision
+    rule (a majority) and a unit (days). The array is still scored, still in
+    the payload, and still drawn in the gauge panel as the warning rate across
+    the return-period ladder, where it sits beside the other rungs and the
+    looseness is visible. Drop the hide to put the layer back. */
  {k:"any_crossed_by_level", g:"Forecast", s:"Flood windows", n:"Any member crossed the level", kind:"seq",
+  hide:1,
   pal:SEQ_BLUE, axis:"level", lo:0, hi:1, pct:1, dec:2, scored:1,
   how:{src:"Per event, whether ANY of the 51 members crossed this level at any lead.", op:"A 0 or 1 per event — the loosest warning definition available, since one member out of 51 is enough.", per:"Mean across events, giving the share of this gauge's floods that drew a crossing from at least one member.", by:"s9_gauge_map.py"},
   note:"Share of this gauge's floods where AT LEAST ONE of the 51 members crossed the level at some lead. The loosest possible definition of a warning — about three times the rate a majority of members ever reach."},
 
+ /* HIDDEN, not deleted, for the same reason as the peak-share layer below:
+    a share of members carries no target to read it against. Three crossing
+    definitions used to sit in a row here so a reader could see how far apart
+    they are -- at RP2, 89% any-member against 24% member-share against 15%
+    pointwise-median -- but that is a statement about the definitions, which
+    belongs in prose and not in three map layers a reader has to pick between.
+    "Any member crossed" stays because it is a yes/no outcome per flood, and
+    the warning-time layer stays because a majority crossing is a decision rule.
+    Still scored and still in the payload -- drop the hide to put it back. */
  {k:"member_share_by_level", g:"Forecast", s:"Flood windows", n:"Share of members that ever crossed", kind:"seq",
+  hide:1,
   pal:SEQ_BLUE, axis:"level", lo:0, hi:0.6, pct:1, dec:2, scored:1,
   how:{src:"Per event, the fraction of the 51 members whose OWN series crossed the level, each on its own timing.", op:"Members are counted before any collapse to a single line, so timing spread between members is preserved rather than averaged away.", per:"Mean across this gauge's events.", by:"s9_gauge_map.py"},
   note:"Of 51 members, the share whose OWN series crossed this level at some point — each member on its own timing, not collapsed onto one line first. Read it against the two layers either side of it: at RP2 this averages 24% where 'any member' says 89% and the pointwise median says 15%. In 6.1% of runs more than half the members crossed while the median never did, which is timing spread and nothing else."},
@@ -741,7 +764,17 @@ const LAYERS = [
   how:{src:"Per event, the lead day at which a MAJORITY of members first crossed the level.", op:"A first-crossing lead, in days, per event.", per:"Median across events; null where a majority never crossed. The value can only land on a ladder rung that was actually fetched, so it is partly a property of the fetch plan.", by:"s9_gauge_map.py"},
   note:"Lead in days at which a MAJORITY of members first crossed, median over this gauge's floods. Null where a majority never crossed. The value lands on a ladder rung, so it is as much a property of which runs were fetched as of the model."},
 
+ /* HIDDEN, not deleted. The layer has no reference value, so there is nothing
+    to read it against: a map of "38% of members stood above RP5" cannot tell
+    you whether 38% was right, because the figure the gauge deserved is not on
+    the page and is not the same from gauge to gauge or event to event. Where
+    the observation did cross, the honest target is near 1; where it did not,
+    near 0; the layer averages across a gauge's events and so mixes the two
+    into a number that answers neither. POD, FAR and CSI ask the same question
+    with the outcome attached, which is why they stay. Still scored and still
+    in the payload -- drop the hide to put it back. */
  {k:"peak_share_by_level", g:"Forecast", s:"Flood windows", n:"Share of members above the level", kind:"seq",
+  hide:1,
   pal:SEQ_BLUE, axis:"level", lo:0, hi:1, pct:1, dec:2, scored:1,
   how:{src:"Per event, the forecast's own peak and the 51 member values there.", op:"The fraction of members standing above the level at that peak — a continuous version of the yes/no warning question.", per:"Mean across this gauge's events.", by:"s9_gauge_map.py"},
   note:"At the forecast's own peak, what fraction of the 51 members stood above this return period. A continuous version of the warning question."},
@@ -770,7 +803,18 @@ const LAYERS = [
   * skill score is flattered by a reference that does not know a flood is
   * coming.
   */
- {k:"grid_crpss", g:"Forecast", s:"Every day", n:"CRPSS", kind:"div",
+ /* HIDDEN, not deleted. The map carried two CRPSS layers with the same
+    numerator and different denominators, and nothing on the face of either
+    one told the reader which denominator they were looking at. One CRPSS
+    stays on the map and it is the retrospective-referenced layer below.
+    This one is not wrong -- it is mostly a different measurement: against the
+    gauge's own climatology the score is dominated by the model's standing
+    error at the reach, which the forecast inherits and cannot fix. The column
+    is still scored, still in the payload, still documented, and still what the
+    Summary tab's pooled CRPSS is computed from. Drop the hide to put it back;
+    if you do, leave the name saying which reference it uses. */
+ {k:"grid_crpss", g:"Forecast", s:"Every day", n:"CRPSS vs climatology", kind:"div",
+  hide:1,
   lo:-1, hi:1, mid:0, dec:2, scored:1,
   how:{src:"Per gauge and lead, the summed CRPS over every scored day and the summed CRPS of the gauge's own seasonal climatology.", op:"1 − Σ CRPS ÷ Σ CRPS_ref.", per:"The sums are pooled across leads first and divided once, so a lead with more days weighs more. This is not a mean of per-lead skill scores.", by:"s5c_score_grid.py accumulates the sums; s9_gauge_map.py pools them"},
   note:"Continuous ranked probability skill against the gauge's own seasonal climatology, over every day it reported — not only its floods. Blue beats climatology, red loses to it. The median gauge sits near −0.5, so most rivers lose to their own seasonal normal on an ordinary day."},
@@ -795,20 +839,64 @@ const LAYERS = [
   how:{src:"The ensemble's summed CRPS restricted to the days the retrospective run covers, against that run's summed absolute error over the same days.", op:"1 − Σ CRPS ÷ Σ |retrospective − gauge|. The numerator is a separate stored column precisely because it must span the retrospective's days and no others.", per:"Sums pooled per gauge, then one division.", by:"s5e_crpss_retro.py, joined at serve time"},
   note:"Continuous ranked probability skill against the same model driven by reanalysis instead of against the gauge's climatology \u2014 so the reach's standing model error is held constant and only what the weather forecast added is scored. Blue beats the reanalysis run, red loses to it. Pooled this is +0.08 where the climatology version is \u22121.07, which is the measure of how much of that loss is the model rather than the forecast."},
 
- {k:"grid_rpss", g:"Forecast", s:"Every day", n:"RPSS", kind:"div",
+ /* HIDDEN, not deleted, for the same reason as the climatology CRPSS above:
+    one reference on the map, and it is the retrospective. Still scored, still
+    in the payload, still what the pooled -0.83 in the comments refers to. */
+ {k:"grid_rpss", g:"Forecast", s:"Every day", n:"RPSS vs climatology", kind:"div",
+  hide:1,
   lo:-1, hi:1, mid:0, dec:2, scored:1,
   how:{src:"Per gauge and lead, the summed ranked probability score over the return-period categories and its climatological reference.", op:"1 − Σ RPS ÷ Σ RPS_ref. Ordered categories charge a near miss less than a far one, which is why this can be positive where CRPSS is negative.", per:"Sums pooled across leads, then one division.", by:"s5c_score_grid.py accumulates; s9_gauge_map.py pools"},
   note:"The same question over ordered return-period categories — below RP2, RP2–5, RP5–10, above RP10 — which charges a near miss less than a far one. The median gauge is −0.04 against −0.50 for CRPSS on the same sample: the forecast gets the CATEGORY far closer to right than it gets the value. It is still below zero, so it does not beat climatology outright — 35% of gauges do. Carried by 13,333 gauges rather than the 22,383 CRPSS has, because a gauge whose return-period bands were never exercised forms no reference."},
+
+ /* The same ranked probability score, divided by the same model driven by
+  * reanalysis rather than by the gauge's climatology -- so every skill score
+  * on this map now shares one denominator and they can be read against each
+  * other.
+  *
+  * THE WORRY ABOUT A DETERMINISTIC REFERENCE IN CATEGORY SPACE DOES NOT BITE.
+  * The return-period ladder is the top ~1% of days, so one expects the
+  * retrospective and the observation to share the bottom band nearly always,
+  * the reference to score zero and the skill score to be undefined. Measured,
+  * the retrospective is in the observed band on 98.29% of days -- and the
+  * 1.71% where it is not carries a denominator of 0.0222 per day, LARGER than
+  * climatology's 0.0132. It is the weaker reference of the two. Only 104
+  * gauges of 13,344 are left without one.
+  *
+  * The reason is the split threshold: the retrospective is model discharge and
+  * bands on the MODEL's ladder while the observation bands on the GAUGE's,
+  * whose RP2 is a median 1.3x the model's. The two disagree often enough for
+  * the reference to be genuinely wrong sometimes, which is what a reference
+  * has to be to be usable.
+  */
+ {k:"grid_rpss_retro", g:"Forecast", s:"Every day", n:"RPSS", kind:"div",
+  lo:-1, hi:1, mid:0, dec:2, scored:1,
+  how:{src:"Per gauge and lead, the summed ranked probability score over the return-period bands, and the same score for the reanalysis-driven run over the same days.", op:"1 − Σ RPS ÷ Σ |band(retrospective) − band(observation)|. The RPS of a point forecast over ordered bands IS that absolute band difference, which is what lets a deterministic run stand in the denominator.", per:"Sums pooled across leads, then one division.", by:"s5c_score_grid.py accumulates the numerator; s5k_retro_cat_refs.py the denominator"},
+  note:"Skill over the ordered return-period bands — below RP2, RP2–5, RP5–10, above RP10 — against the same model driven by reanalysis. Pooled this is −0.09 where the climatology version is −0.83. It does not flip sign the way CRPSS does: the forecast still loses, just by far less. Worth saying plainly what that means — a single deterministic line beats the 51-member ensemble at putting a day in the right band."},
 
  {k:"grid_spread_ratio", g:"Forecast", s:"Every day", n:"Spread ÷ error", kind:"div",
   lo:0, hi:2, mid:0.99, dec:2, scored:1,
   how:{src:"Per gauge and lead, the summed ensemble variance and the summed squared error of the ensemble mean.", op:"√(Σ var ÷ Σ n) ÷ √(Σ err² ÷ Σ n). Spread is the square root of MEAN variance, not the mean of standard deviations.", per:"Pooled across leads. The neutral point is 0.990, not 1: with 51 members the error of the mean carries an extra 1/m of variance that the spread does not.", by:"s5c_score_grid.py accumulates; s9_gauge_map.py pools"},
   note:"Ensemble spread divided by the error of the ensemble mean. The neutral point is 0.99, not 1: with 51 members a perfectly dispersed ensemble targets √(m/(m+1)) = 0.990, because the error of the mean carries an extra 1/m of variance the spread does not (Fortin et al. 2014). Below it is over-confident, above it too wide. Spread is the square root of mean variance, which is what this uses."},
 
- {k:"grid_bss_rp2", g:"Forecast", s:"Every day", n:"Brier skill at RP2", kind:"div",
+ /* HIDDEN, not deleted. The base rate is a perfectly good reference and is
+    the conventional one for a Brier score; it is off the map only so that
+    every skill score drawn here shares one denominator. */
+ {k:"grid_bss_rp2", g:"Forecast", s:"Every day", n:"Brier skill vs the base rate", kind:"div",
+  hide:1,
   lo:-1, hi:1, mid:0, dec:2, scored:1,
   how:{src:"The summed Brier score at RP2 and the summed observed exceedances over the same days.", op:"The gauge's own base rate p = Σ obs ÷ Σ n, then 1 − BS ÷ (p (1 − p)). The gauge's own climatology is the only reference a yes/no forecast has.", per:"Pooled across leads; null where the gauge never exceeded RP2, or always did. Scored on every day, so p is under 1% — on flood windows alone it would be near 50% and this would be a different question.", by:"s5c_score_grid.py accumulates; s9_gauge_map.py pools"},
   note:"Brier score against this gauge's own base rate — the only climatological reference a yes/no forecast has. Scored on every day, so the base rate is under 1%; on flood windows alone it would be near 50% and this would be a different question."},
+
+ /* The same Brier score against the retrospective rather than against the
+  * gauge's base rate. A deterministic forecast's Brier score is 1 when it
+  * disagrees with the observation and 0 when it does not, so the denominator
+  * is simply how often the reanalysis-driven run gets the RP2 question wrong:
+  * 0.0163 per day, against an observed base rate of 0.0110.
+  */
+ {k:"grid_bss_rp2_retro", g:"Forecast", s:"Every day", n:"Brier skill at RP2", kind:"div",
+  lo:-1, hi:1, mid:0, dec:2, scored:1,
+  how:{src:"The summed Brier score at RP2, and how often the reanalysis-driven run disagrees with the gauge at the same level over the same days.", op:"1 − Σ BS ÷ Σ (retrospective above RP2 ≠ gauge above RP2). Split thresholds: the forecast and the retrospective on the model's RP2, the observation on the gauge's.", per:"Pooled across leads, then one division; null where the retrospective never disagrees.", by:"s5c_score_grid.py accumulates the numerator; s5k_retro_cat_refs.py the denominator"},
+  note:"Brier skill at RP2 against the same model driven by reanalysis instead of against the gauge's own base rate. Pooled this is −0.07, where against the base rate it is −0.60 — most of that deficit was the reference, not the forecast. 135 gauges have no denominator because the retrospective never disagreed with them at RP2."},
 
  {k:"grid_rank_above", g:"Forecast", s:"Every day", n:"Observation above every member", kind:"seq",
   pal:SEQ_WARM, lo:0, hi:0.6, pct:1, dec:2, scored:1,
@@ -839,7 +927,15 @@ const LAYERS = [
   how:{src:"The scored event rows for this gauge.", op:"A count.", per:"It is the sample size behind every Forecast layer above; the median gauge has 2.", by:"s9_gauge_map.py"},
   note:"How many of this gauge's floods this run scored. The median is 2 — read every forecast layer above with this one in mind."},
 
+ /* HIDDEN, not deleted. It is very nearly a redraw of the layer above it:
+    n_runs correlates +0.9975 with n_events, and on 92.4% of gauges it is
+    exactly six times it, because the ladder has six rungs and nearly every
+    event got all six. A reader who picks it learns the ladder length, not
+    anything about the gauge. The count is still in the payload and MUST stay
+    there -- the scored-only filter gates on D.cols.n_runs, and the gauge panel
+    prints it to say how many repeated looks sit behind an event count. */
  {k:"n_runs", g:"Forecast", s:"Flood windows", n:"Forecast runs behind the score", kind:"seq", pal:SEQ_BLUE,
+  hide:1,
   lo:0, hi:60, dec:0,
   how:{src:"The per-run rows for this gauge.", op:"A count — events multiplied by the ladder rungs that were fetched for them.", per:"More runs is a better-determined gauge, not a better model.", by:"s9_gauge_map.py"},
   note:"Events × ladder rungs. More runs is a better-determined gauge, not a better model."},
@@ -860,7 +956,8 @@ let layer = LAYERS.find(l => l.k === HOME_LAYER)
          || LAYERS.find(l => l.scored) || LAYERS[0];
 let lead = 3, levelIdx = 0, skillThr = 0;
 let view = {x:0, y:0, s:1};        // pan in degrees, s = zoom
-let filt = {assigned:true, scored:false, grid:false, discharge:false, minev:0};
+let filt = {assigned:true, scored:false, grid:false, discharge:false,
+            tierA:false, minev:0};
 let picked = null, scoredOf = null;
 
 const $ = id => document.getElementById(id);
@@ -991,6 +1088,23 @@ function visible(i){
     if (s === undefined || !(D.score.grid_pairs && D.score.grid_pairs[s] > 0))
       return false;
   }
+  /* OFF BY DEFAULT, deliberately. The fit tier bears on the return-period
+     ladder and so on RPSS and the Brier score; it has no bearing at all on
+     CRPSS or the spread ratio, which are computed on raw discharge and never
+     touch a return level. Switching it on by default would drop 4,164 scored
+     gauges out of layers the tier says nothing about.
+
+     The flood-window layers do not need it: every one of the 10,611 gauges
+     carrying a scored flood is already tier A, because s3_plan.py defaults to
+     --tiers A. This chip only ever changes the every-day half of the map.
+
+     What it does to the two layers it does bear on, measured: pooled RPSS
+     moves from -0.085 to -0.105 and pooled Brier skill from -0.065 to -0.078,
+     because tier B scores BETTER pooled, not worse (-0.015 against tier A's
+     -0.105). The median gauge barely moves, 0.117 to 0.118. So this is a
+     defensibility filter, not a cleanup: it makes the headline worse. */
+  if (filt.tierA && D.enums.fit_tier_all[D.cols.fit_tier_all[i]] !== "A")
+    return false;
   if (filt.minev > 0 && !(D.cols.n_events[i] >= filt.minev)) return false;
   return true;
 }
@@ -1506,18 +1620,20 @@ async function showGauge(i, quiet){
     html += `<section><h3>Every day, not just floods</h3>
       <dl class="kv">
       ${row("Days scored", (g.grid_pairs||0).toLocaleString())}
-      ${row("CRPSS", fmt(g.grid_crpss))}
       ${row("CRPSS vs the retrospective", fmt(g.grid_crpss_retro))}
-      ${row("RPSS", fmt(g.grid_rpss))}
+      ${row("RPSS", fmt(g.grid_rpss_retro))}
       ${row("Spread \u00f7 error", fmt(g.grid_spread_ratio))}
-      ${row("Brier skill, RP2", fmt(g.grid_bss_rp2))}
+      ${row("Brier skill, RP2", fmt(g.grid_bss_rp2_retro))}
       ${row("RP2 base rate", g.grid_base_rp2 === null || g.grid_base_rp2 === undefined
               ? "\u2014" : (g.grid_base_rp2*100).toFixed(2) + "% of days")}
       ${row("Observation below all 51", pc(g.grid_rank_below))}
       ${row("Observation above all 51", pc(g.grid_rank_above))}
       </dl>
       <div class="hint">Every day this gauge reported inside the archive window, flood or
-      not, scored against its own seasonal climatology. Spread \u00f7 error below 1 means the
+      not. Every row is scored against the gauge's own seasonal climatology except
+      CRPSS, which is against the same model driven by reanalysis, so the reach's
+      standing model error is held constant and only what the weather forecast
+      added is scored. Spread \u00f7 error below 1 means the
       ensemble is narrower than its own errors \u2014 more confident than it has earned. The
       last two rows are the tails of the rank histogram: 1/52 \u2248 1.9% each is what a
       calibrated ensemble gives, and a gap between them is bias rather than spread.</div>`;
@@ -1674,13 +1790,23 @@ async function showGauge(i, quiet){
       }
     }
 
-    html += spark(g.grid_crpss_by_lead, "CRPSS by lead day, every day", "lead day", "CRPSS",
-      "Above the zero line the forecast beats this gauge's seasonal climatology on " +
-      "ordinary days. Every lead is scored from every init date, so there are no " +
-      "ladder rungs here.");
-    html += spark(g.grid_rpss_by_lead, "RPSS by lead day, every day", "lead day", "RPSS",
-      "The same question asked of the return-period bands \u2014 below RP2, RP2\u20135, RP5\u201310, " +
-      "above RP10 \u2014 which charges a near miss less than a far one.");
+    /* These two were briefly dropped on the claim that stage 5e keeps one
+       pooled numerator and denominator per gauge and so could not supply a
+       lead curve. That was simply wrong -- crpss_retro.parquet is keyed
+       (gid, lead), as is stage 5k's table -- and these are the curves on the
+       right reference, served per gauge by /api/gauge rather than carried in
+       the opening payload. */
+    html += spark(g.grid_crpss_retro_by_lead, "CRPSS by lead day, every day",
+      "lead day", "CRPSS",
+      "Against the same model driven by reanalysis. Every lead is scored from " +
+      "every init date, so there are no ladder rungs here. Read the level, not " +
+      "the slope: the rise with lead is the reference decaying, not the forecast " +
+      "improving.");
+    html += spark(g.grid_rpss_retro_by_lead, "RPSS by lead day, every day",
+      "lead day", "RPSS",
+      "The same question asked of the return-period bands \u2014 below RP2, RP2\u20135, " +
+      "RP5\u201310, above RP10 \u2014 which charges a near miss less than a far one, " +
+      "against the same reanalysis-driven reference.");
     html += "</section>";
   }
 
@@ -1717,23 +1843,28 @@ async function showGauge(i, quiet){
       correlations come out negative. A ratio of means over the same 15 days is
       fine, so that is what is reported.</div>`;
 
-    html += spark(g.crpss_by_lead, "CRPSS by lead day", "lead day", "CRPSS",
-      "Above the zero line the forecast beats the gauge's own seasonal climatology.",
-      D.meta.ladder);
-    html += spark(g.crpss_retro_by_lead, "CRPSS by lead day, vs the retrospective",
-      "lead day", "CRPSS",
-      "The same days scored against the model driven by reanalysis rather than " +
-      "against climatology. Above zero the weather forecast beat the reanalysis " +
-      "run on this gauge's floods; the gap between this and the chart above is " +
-      "the reach's standing model error, which the climatology reference charges " +
-      "to the forecast and this one does not.");
+    /* crpss_by_lead -- the same curve against the gauge's climatology -- used
+       to sit here above this one, and the caption below used to tell you to
+       read the gap between the two as the reach's standing model error. One
+       CRPSS reference on the map now, so the climatology curve is gone. The
+       array stays in the payload: skillHorizonOf() reads it, and the
+       GloFAS-style skill horizon layer is defined on the climatology
+       reference, not this one. */
+    html += spark(g.crpss_retro_by_lead, "CRPSS by lead day", "lead day", "CRPSS",
+      "Scored against the same model driven by reanalysis, so the reach's standing " +
+      "model error is held constant and only what the weather forecast added is " +
+      "measured. Above zero the forecast beat the reanalysis run on this gauge's " +
+      "floods. The retrospective is one deterministic line, so 51 members are " +
+      "allowed to hedge where it is not.");
     html += spark(g.any_crossed_by_level, "Warning rate by return period",
       "return period", "share of floods",
       "Share of this gauge's floods where at least one of the 51 members crossed " +
       "that level. The loosest definition of a warning there is — a majority of " +
       "members reaches roughly a third of these rates.",
       null, D.meta.rp_levels, [0, 1]);
-    html += "</section>";
+    html += `</section>
+      <section><h3>The event, drawn</h3>
+      <div id="evwrap" class="empty">loading the hydrograph…</div></section>`;
   } else {
     html += `<section><h3>Forecast</h3>
       <div class="empty">No scored flood at this gauge.${
@@ -1747,6 +1878,10 @@ async function showGauge(i, quiet){
       </div></section>`;
   }
   rail.innerHTML = html;
+
+  // Not awaited: the hydrograph can arrive after the ensemble panel below, and
+  // neither should hold the other up.
+  if (g.n_runs) loadEventPanel(D.cols.gid[i]);
 
   // The panel is a second request: most gauges have no cases, and it is a lot
   // of numbers to carry in the opening payload for the few that do.
@@ -2143,6 +2278,330 @@ function niceTicks(lo, hi, n){
 /* A multi-series line chart with a crosshair. One y-scale, always: a second
    measure on a second scale is the single most misleading thing a chart can
    do, so spread/error gets its own chart rather than a right-hand axis. */
+/* ---- the event hydrograph ---------------------------------------------
+ * The only place on this page where a forecast is drawn as a SERIES. Every
+ * other panel reduces it to a score, which can say how wrong a forecast was
+ * but not wrong HOW -- too low, too late, too narrow are three different
+ * failures and CRPS gives them one number.
+ *
+ * ONE RUN IS DRAWN IN FULL AND THE REST AS BARE MEDIANS. Six ensembles of 51
+ * members overlaid is mush; six medians behind one full envelope reads as a
+ * sequence -- you can see the forecast change as the event approaches, which
+ * is the question a ladder is for.
+ *
+ * The y axis is linear and includes the whole envelope, nothing clipped. On a
+ * long-lead run that can leave the observed line low in the frame. That is not
+ * a scaling fault to be fixed by trimming the band: the width of the envelope
+ * next to what happened IS the finding, and cropping it would hide exactly the
+ * thing worth seeing.
+ */
+const dayISO = d => new Date(d * 86400000).toISOString().slice(0, 10);
+const dayShort = d => {
+  const t = new Date(d * 86400000);
+  return t.toISOString().slice(8, 10) + " " +
+    ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][t.getUTCMonth()];
+};
+
+/* Set by chartHydrograph: which of the two ladders ended up inside the frame.
+   The legend below reads it, because a legend that names a dashed rule the
+   chart did not draw sends the reader hunting for a mark that is not there. */
+let hydroLevelsDrawn = {gauge: false, model: false};
+
+function chartHydrograph(d, pick){
+  const runs = d.runs || [];
+  if (!runs.length && !(d.obs || []).some(v => v != null))
+    return '<div class="empty">No series on file for this event.</div>';
+  const sel = runs.find(r => r.lead === pick) || runs[0] || null;
+  const obs = d.obs || [], o0 = d.obs_day0;
+
+  // the day window: everything that will be drawn, plus a day of air
+  let lo = o0, hi = o0 + obs.length - 1;
+  for (const r of runs){ lo = Math.min(lo, r.init_day); hi = Math.max(hi, r.init_day + 14); }
+
+  const vals = [];
+  for (const v of obs) if (v != null && isFinite(v)) vals.push(v);
+  if (sel) for (const c of sel.p) for (const v of c) if (v != null && isFinite(v)) vals.push(v);
+  for (const r of runs) for (const c of r.p) if (c[3] != null && isFinite(c[3])) vals.push(c[3]);
+  if (!vals.length) return '<div class="empty">No finite values for this event.</div>';
+
+  /* THE RETURN LEVELS DO NOT GET TO SET THE Y AXIS. They did, and on a gauge
+     whose fitted ladder sits orders of magnitude above anything it has ever
+     recorded -- an event peaking at 0.1 against an RP5 of 1,200 -- the whole
+     hydrograph collapsed onto the zero line to make room for three dashed
+     rules. The chart is of the river: a level joins the frame only when it is
+     close enough to be read against the river, and the rest are named
+     underneath instead of flattening it. */
+  const dataTop = Math.max(...vals);
+  const offscale = [];
+  const LAD = [["gauge", d.levels || {}], ["model", d.model_levels || {}]];
+  let top = dataTop;
+  hydroLevelsDrawn = {gauge: false, model: false};
+  for (const [who, set] of LAD) for (const k of ["rp2", "rp5", "rp10"]){
+    const v = set[k];
+    if (v == null || !isFinite(v) || v <= 0) continue;
+    if (v <= dataTop * 1.5) { top = Math.max(top, v); hydroLevelsDrawn[who] = true; }
+    else offscale.push([`${k.toUpperCase()} ${who}`, v]);
+  }
+  top = (top > 0 ? top : 1) * 1.06;
+
+  const W = PLOT_W, H = 258, pl = 52, pr = 14, pt = 12, pb = 50;
+  const X = day => pl + (day - lo) * (W - pl - pr) / Math.max(1, hi - lo);
+  const Y = v => pt + (top - v) * (H - pt - pb) / top;
+  const ticks = niceTicks(0, top, 4);
+
+  let g = ticks.map(t => `<line x1="${pl}" x2="${W-pr}" y1="${Y(t).toFixed(1)}"
+      y2="${Y(t).toFixed(1)}" stroke="#eef1f6"/>
+    <text x="${pl-7}" y="${(Y(t)+3.5).toFixed(1)}" font-size="9.5" fill="#7b88a1"
+      text-anchor="end">${t >= 100 ? t.toFixed(0) : t.toFixed(1)}</text>`).join("");
+
+  // the gauge's own return levels, as rules rather than as a second axis
+  /* BOTH LADDERS, because the chart holds two different things and the scorer
+     bands them against different thresholds. The dark line is the gauge, and
+     the scorer asks whether IT crossed the GAUGE's return level; the blue band
+     is model discharge, and the scorer asks whether IT crossed the MODEL's.
+     Drawing only the gauge's -- which is what this did at first -- invites the
+     reader to judge the ensemble against a bar it is never judged against.
+     Warm and on the right is the gauge; cool and on the left is the model, so
+     the two can never be read as one ladder even where they nearly touch. */
+  const RPC = {rp2:"#c8893b", rp5:"#b3632c", rp10:"#93331f"};
+  const RPM = {rp2:"#7aa6dd", rp5:"#4a82c8", rp10:"#2a5f9e"};
+  for (const k of ["rp2","rp5","rp10"]){
+    const v = (d.model_levels||{})[k];
+    if (v == null || !isFinite(v) || v <= 0 || v > top) continue;
+    g += `<line x1="${pl}" x2="${W-pr}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}"
+      stroke="${RPM[k]}" stroke-width="1" stroke-dasharray="1 3" opacity="0.85"/>
+      <text x="${pl+2}" y="${(Y(v)-3).toFixed(1)}" font-size="9" fill="${RPM[k]}"
+        text-anchor="start">${k.toUpperCase()} model</text>`;
+  }
+  for (const k of ["rp2","rp5","rp10"]){
+    const v = (d.levels||{})[k];
+    if (v == null || !isFinite(v) || v <= 0 || v > top) continue;
+    g += `<line x1="${pl}" x2="${W-pr}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}"
+      stroke="${RPC[k]}" stroke-width="1" stroke-dasharray="5 3" opacity="0.75"/>
+      <text x="${W-pr-2}" y="${(Y(v)-3).toFixed(1)}" font-size="9" fill="${RPC[k]}"
+        text-anchor="end">${k.toUpperCase()} gauge</text>`;
+  }
+
+  // the day the gauge actually peaked
+  if (d.peak_day != null)
+    g += `<line x1="${X(d.peak_day).toFixed(1)}" x2="${X(d.peak_day).toFixed(1)}"
+      y1="${pt}" y2="${H-pb}" stroke="#b9c2d0" stroke-width="1" stroke-dasharray="2 3"/>`;
+
+  const area = (r, a, b) => {
+    const up = [], dn = [];
+    for (let t = 0; t < r.p.length; t++){
+      const yA = r.p[t][a], yB = r.p[t][b];
+      if (yA == null || yB == null || !isFinite(yA) || !isFinite(yB)) continue;
+      const x = X(r.init_day + t).toFixed(1);
+      up.push(`${x},${Y(yB).toFixed(1)}`); dn.unshift(`${x},${Y(yA).toFixed(1)}`);
+    }
+    return up.length ? `<polygon points="${up.concat(dn).join(" ")}"` : null;
+  };
+  const line = (r, idx) => {
+    const pts = [];
+    for (let t = 0; t < r.p.length; t++){
+      const v = r.p[t][idx];
+      if (v == null || !isFinite(v)) continue;
+      pts.push(`${X(r.init_day + t).toFixed(1)},${Y(v).toFixed(1)}`);
+    }
+    return pts;
+  };
+
+  let marks = "";
+  // the runs that are NOT selected: medians only, faint, behind everything
+  for (const r of runs){
+    if (sel && r.lead === sel.lead) continue;
+    const pts = line(r, 3);
+    if (pts.length > 1)
+      marks += `<polyline points="${pts.join(" ")}" fill="none" stroke="#2a78d6"
+        stroke-width="1" opacity="0.28"/>`;
+  }
+  if (sel){
+    const full = area(sel, 0, 6), inner = area(sel, 1, 5);
+    if (full) marks += full + ` fill="#dceaf9" stroke="none"/>`;
+    if (inner) marks += inner + ` fill="#9ec5f4" stroke="none" opacity="0.85"/>`;
+    const med = line(sel, 3);
+    if (med.length > 1)
+      marks += `<polyline points="${med.join(" ")}" fill="none" stroke="#184f95"
+        stroke-width="2"/>`;
+  }
+  // the observation last, on top, broken wherever the gauge did not report
+  let run = [];
+  const flush = () => {
+    if (run.length > 1)
+      // the surface-coloured ring first, so the navy reads where it crosses the
+      // band rather than disappearing into it
+      marks += `<polyline points="${run.join(" ")}" fill="none" stroke="#fff"
+          stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>`
+        + `<polyline points="${run.join(" ")}" fill="none" stroke="#243754"
+          stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    else if (run.length === 1){
+      const [x, y] = run[0].split(",");
+      marks += `<circle cx="${x}" cy="${y}" r="2.6" fill="#243754"
+        stroke="#fff" stroke-width="1.4"/>`;
+    }
+    run = [];
+  };
+  for (let t = 0; t < obs.length; t++){
+    const v = obs[t];
+    if (v == null || !isFinite(v)){ flush(); continue; }
+    run.push(`${X(o0 + t).toFixed(1)},${Y(v).toFixed(1)}`);
+  }
+  flush();
+
+  // four date ticks, always including the peak day
+  const tset = [...new Set([lo, Math.round(lo + (hi-lo)/3), d.peak_day,
+                            Math.round(hi - (hi-lo)/6), hi])]
+    .filter(v => v != null && v >= lo && v <= hi).sort((a,b) => a-b);
+  const xax = tset.map(t => `<text x="${X(t).toFixed(1)}" y="${H-pb+15}" font-size="9"
+      fill="#7b88a1" text-anchor="middle">${dayShort(t)}</text>`).join("");
+
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img"
+      aria-label="Event hydrograph: observed discharge against the forecast ensemble">
+    ${g}${marks}
+    <line x1="${pl}" x2="${W-pr}" y1="${H-pb}" y2="${H-pb}" stroke="#cfd6e2"/>
+    <line x1="${pl}" x2="${pl}" y1="${pt}" y2="${H-pb}" stroke="#cfd6e2"/>
+    ${xax}
+    <text x="${(pl+W-pr)/2}" y="${H-6}" font-size="10" fill="#51607a"
+      text-anchor="middle">date (UTC) — the dotted rule is the day the gauge peaked</text>
+    <text transform="translate(12,${(pt+H-pb)/2}) rotate(-90)" font-size="10"
+      fill="#51607a" text-anchor="middle">discharge (m³/s)</text>
+  </svg>` + (offscale.length ? `<div class="sparkcap"><b>Above the frame:</b>
+    ${offscale.map(([k, v]) => `${k} at ${v >= 100 ? v.toFixed(0) : v.toFixed(2)}`).join(", ")}
+    m³/s — ${offscale.length === 1 ? "that level is" : "those levels are"} far above
+    anything in this window, so ${offscale.length === 1 ? "it is" : "they are"} named
+    here rather than drawn; the highest value on the chart is
+    ${dataTop >= 100 ? dataTop.toFixed(0) : dataTop.toFixed(2)}. A gauge whose fitted
+    ladder sits orders of magnitude above its own record is telling you about the
+    fit, not about the forecast.</div>` : "");
+}
+
+/* The hydrograph is a THIRD request, after the panel and the ensemble boxes.
+   Most gauges have no scored flood, and a six-rung ladder means six .npz files
+   opened on the server -- not something to carry in the opening payload or to
+   make every click wait for. `evTok` guards the race: click another gauge
+   while this is in flight and the late answer is dropped rather than painted
+   into the wrong panel. */
+let evTok = 0, evState = {gid: null, eid: null, lead: null, d: null};
+
+async function loadEventPanel(gid){
+  const tok = ++evTok;
+  const wrap = $("evwrap");
+  if (!wrap) return;
+  let list;
+  try { list = await (await fetch(`/api/events?gid=${gid}`)).json(); }
+  catch (e) { list = null; }
+  if (tok !== evTok || !$("evwrap")) return;
+  if (!list || !list.ok || !(list.events || []).length){
+    $("evwrap").innerHTML = '<div class="empty">No event series on file for this gauge.</div>';
+    return;
+  }
+  evState = {gid: gid, eid: list.events[0].eid, lead: null, d: null};
+  const ev = list.events;
+  const pick = ev.length > 1
+    ? `<div class="ctl" style="margin-bottom:8px">
+         <label for="evpick">Flood</label>
+         <select id="evpick">${ev.map((e, k) =>
+           `<option value="${e.eid}">${dayISO(e.peak_day)} — peak
+             ${e.peak == null ? "?" : e.peak.toFixed(1)} m³/s</option>`).join("")}
+         </select></div>`
+    : "";
+  $("evwrap").outerHTML = `<div id="evwrap">${pick}
+      <div id="evbody" class="empty">loading…</div></div>`;
+  const sel = $("evpick");
+  if (sel) sel.onchange = e => showEvent(gid, parseFloat(e.target.value), null);
+  showEvent(gid, ev[0].eid, null);
+}
+
+async function showEvent(gid, eid, lead){
+  const tok = ++evTok;
+  let d;
+  try { d = await (await fetch(`/api/event?gid=${gid}&eid=${eid}`)).json(); }
+  catch (e) { d = null; }
+  if (tok !== evTok || !$("evbody")) return;
+  if (!d || !d.ok){
+    $("evbody").innerHTML = `<div class="empty">${(d && d.why) || "could not load this event"}</div>`;
+    return;
+  }
+  evState = {gid: gid, eid: eid, lead: lead, d: d};
+  drawEvent();
+}
+
+function drawEvent(){
+  const d = evState.d, body = $("evbody");
+  if (!d || !body) return;
+  const runs = d.runs || [];
+  // The shortest lead is the default: it is the forecast a reader would most
+  // likely have acted on, and the one with the least excuse for being wrong.
+  const pick = evState.lead != null && runs.some(r => r.lead === evState.lead)
+    ? evState.lead : (runs.length ? runs[0].lead : null);
+  evState.lead = pick;
+  const cur = runs.find(r => r.lead === pick);
+  const atPeak = cur && d.peak_day != null
+    ? cur.p[d.peak_day - cur.init_day] : null;
+  /* The chips carried no visible label and read as a bare "1 d / 3 d / 5 d".
+     They are LEAD DAYS: how long before the gauge peaked each run was
+     initialised, taken from the fetch plan, with init_day = peak_day - lead.
+     They are not a span of the forecast and not a date -- every run is 15 days
+     long whichever chip is pressed. */
+  const tabs = runs.length > 1
+    ? `<div class="ctl" style="margin-bottom:8px">
+         <label id="evleadlab">Run, by days before the peak</label>
+         <div class="chips" id="evleads" role="group"
+              aria-labelledby="evleadlab">${runs.map(r =>
+        `<button class="chip" aria-pressed="${r.lead === pick}" data-lead="${r.lead}"
+          title="initialised ${r.lead} day${r.lead === 1 ? "" : "s"} before the gauge peaked, on ${dayISO(r.init_day)}"
+          >${r.lead} d</button>`).join("")}</div></div>`
+    : "";
+  // Drawn first, not interpolated in place: it sets hydroLevelsDrawn, which
+  // the legend a few lines down depends on.
+  const chart = chartHydrograph(d, pick);
+  body.outerHTML = `<div id="evbody">
+    ${tabs}
+    ${chart}
+    <div class="keyrow">
+      <span><i style="background:#243754"></i>what the gauge recorded</span>
+      ${cur ? `<span><i style="background:#184f95"></i>ensemble median</span>
+      <span><i style="background:#9ec5f4;border:1px solid #2a78d6" class="sq"></i>middle 80% of the ${d.members} members</span>
+      <span><i style="background:#dceaf9;border:1px solid #bcd6f2" class="sq"></i>full range</span>` : ""}
+      ${runs.length > 1 ? `<span><i style="background:#2a78d6;opacity:0.35"></i>the other runs' medians</span>` : ""}
+      ${hydroLevelsDrawn.gauge ? `<span><i class="dash" style="border-color:#b3632c"></i>the gauge's return levels, named at the right</span>` : ""}
+      ${hydroLevelsDrawn.model ? `<span><i class="dash" style="border-color:#4a82c8"></i>the model's own, named at the left</span>` : ""}
+    </div>
+    <div class="sparkcap"><b>How to read one mark:</b> ${!cur ? `the dark line is
+      what the gauge recorded, and that is all there is to see — <b>no forecast
+      run was fetched for this event</b>, so there is nothing to compare it
+      against. An event with no runs behind it is in the inventory but not in
+      any score.` : `where the dark line leaves the blue band, not one of the
+      ${d.members} members contained what the river actually did. The forecast
+      shown in full was initialised <b>${cur.lead} day${cur.lead === 1 ? "" : "s"}</b>
+      before the peak, on ${dayISO(cur.init_day)}; the faint lines are the other
+      runs' medians, so reading left to right across them shows whether the
+      forecast improved as the flood approached.`}
+      ${atPeak && atPeak[3] != null && d.peak != null ? `On the day the gauge peaked at
+        <b>${d.peak.toFixed(1)}</b> m³/s this run's median was
+        <b>${atPeak[3].toFixed(1)}</b> and its 51 members spanned
+        ${atPeak[0].toFixed(1)}–${atPeak[6].toFixed(1)}.` : ""}
+      ${hydroLevelsDrawn.gauge || hydroLevelsDrawn.model ? `<b>Two ladders,
+      on purpose:</b> warm rules named at the right are the <i>gauge's</i>
+      return levels and cool dotted rules named at the left are the
+      <i>model's</i>, and the scorer judges each series against its own — the
+      dark line against the gauge's, the blue ensemble against the model's.
+      Where the two sit far apart, that gap is the model's standing bias at
+      this reach, and it is the reason a flood can clear one bar and not the
+      other.` : ""}
+      Daily values are the median of each eight three-hourly steps, the same
+      reduction every score on this page is computed from.${cur ? ` The y axis
+      holds the whole envelope and nothing is clipped, so on a long-lead run the
+      observation can sit low in the frame — that width is the finding, not a
+      scaling fault.` : ""}</div>
+  </div>`;
+  const row = $("evleads");
+  if (row) row.querySelectorAll("button[data-lead]").forEach(b => {
+    b.onclick = () => { evState.lead = parseInt(b.dataset.lead, 10); drawEvent(); };
+  });
+}
+
 function chartLine(o){
   const W = o.w || 440, H = o.h || 232, pl = 54, pt = 12, pb = 44;
   // the direct labels sit in the right margin, so the margin is sized to the
@@ -2290,34 +2749,57 @@ function cardScorecard(){
   const num = (v, d=2, signed=true) => (v == null || !isFinite(v)) ? "—"
     : (signed && v > 0 ? "+" : "") + v.toFixed(d);
   const rows = [
-    [mex("crpss", "CRPSS"), h.crpss_med, p.crpss, h.gauges,
-     "Continuous ranked probability skill against each gauge's own seasonal climatology."],
-    [mex("crpss", "CRPSS, gauges that flooded"), h.crpss_med_flooded, null, h.flooded,
-     "The same score restricted to gauges that exceeded RP2 at least once."],
-    // The unconditional RPSS row is deliberately absent. It read +0.77, and
-    // that number was a majority of gauges scoring exactly 1.0 by construction
-    // rather than a forecast doing well -- see the RPSS entry in METRIC_DOCS.
-    // A figure that has
-    // to be printed next to "this number is degenerate" does not belong on a
-    // scorecard: a reader who skims the table takes the number and leaves the
-    // caveat behind. Only the conditioned version is shown.
-    [mex("rpss", "RPSS, gauges that flooded"), h.rpss_med_flooded, null, h.flooded,
-     "Over ordered return-period bands, on the gauges where those bands were " +
-     "actually exercised. There is no unconditional version in this table on purpose."],
+    // ONE CRPSS, AND IT IS THE RETROSPECTIVE-REFERENCED ONE, so that this
+    // table and the single CRPSS layer on the map are the same score. The
+    // numerator is identical either way; only the denominator moved. Against
+    // the gauge's own climatology this row read -1.07 pooled and -0.50 at the
+    // median gauge, against the reanalysis-driven run it reads +0.08 and
+    // +0.07, and the distance between those two IS the reach's standing model
+    // error -- which the climatology reference charges to the forecast and
+    // this one does not. The Gauges count is short of the rows below it
+    // because the retrospective does not reach every scored gauge-lead cell.
+    [mex("crpss_retro", "CRPSS"), h.crpss_retro_med, p.crpss_retro,
+     h.crpss_retro_gauges,
+     "Continuous ranked probability skill against the same model driven by " +
+     "reanalysis, so the reach's standing model error is held constant and only " +
+     "what the weather forecast added is scored."],
+    // RPSS ONCE READ +0.77 HERE AND THAT WAS AN ARTEFACT, but not the one this
+    // comment used to name. The quiet gauges are not scored 1.0; they have no
+    // reference at all -- 0/0 -- and the guard nulls them out of every median.
+    // The scorecard answered the old, wrong diagnosis by showing a
+    // flood-conditioned row instead. It does not need to: conditioning moves
+    // the number by one ten-thousandth (-0.0369 against -0.0368), because the
+    // guard has already removed the gauges conditioning was meant to remove.
+    // One row, unconditioned, matching the "RPSS, every day" map layer. The
+    // Gauges column is the count that could be scored at all, well under the
+    // CRPSS row above it -- that gap is the finding, not the median.
+    [mex("rpss", "RPSS"), h.rpss_retro_med, p.rpss_retro, h.rpss_retro_gauges,
+     "Over ordered return-period bands, against the same model driven by " +
+     "reanalysis. Only gauges carrying a usable return-level ladder on both " +
+     "sides are scored, which is why this count is well under the row above."],
     [mex("spread_ratio", "Spread ÷ error"), h.sr_med, p.sr, h.gauges, false,
      "Ensemble spread over the error of the ensemble mean. One is well dispersed."],
-    [mex("bss", "Brier skill, RP2"), h.bss_med, p.bss, h.bss_n,
-     "Against each gauge's own base rate, the only reference a yes/no forecast has."],
+    [mex("bss", "Brier skill, RP2"), h.bss_retro_med, p.bss_retro,
+     h.bss_retro_gauges,
+     "Against the same model driven by reanalysis: how often the reanalysis " +
+     "run itself gets the RP2 question wrong (0.0163 of days, against an " +
+     "observed base rate of 0.0110)."],
     // THE RAW SCORE, NOT ONLY THE RATIO. A skill score says whether the
     // forecast beat its reference; it cannot say whether either is any good,
     // nor how big the error is next to the river it is on. CRPSS of -0.50
     // reads the same on a creek and on the Amazon. These three say which.
-    [mex("crpss", "CRPS, m\u00b3/s"), h.crps_med, p.crps_abs, h.gauges, false,
+    [mex("crpss_retro", "CRPS, m\u00b3/s"), h.crps_on_retro_med,
+     p.crps_on_retro_abs, h.crpss_retro_gauges, false,
      "The raw score the ratio above is built from: the distance between the " +
      "whole forecast distribution and what happened, in cumecs. Lower is better."],
-    [mex("crpss", "CRPS of climatology, m\u00b3/s"), h.crps_ref_med, p.crps_ref_abs,
-     h.gauges, false,
-     "The same score for the reference the skill is measured against."],
+    [mex("crpss_retro", "CRPS of the retrospective, m\u00b3/s"), h.crps_retro_med,
+     p.crps_retro_abs, h.crpss_retro_gauges, false,
+     `The same score for the reference the skill is measured against \u2014 the
+      absolute error of the reanalysis-driven run, which IS its CRPS. It is the
+      LARGER of the two, and that is the whole of the sign change: the gauge's
+      own seasonal climatology scores
+      ${p.crps_ref_abs == null ? "\u2014" : p.crps_ref_abs.toFixed(1)} cumecs on
+      the same sample and is by far the harder opponent.`],
     [mex("crpss", "CRPS \u00f7 mean flow"), h.crps_rel_med, p.crps_rel, h.gauges, false,
      "CRPS as a fraction of that gauge's own mean observed flow \u2014 the only " +
      "row in this table comparable between a creek and a continental river."],
@@ -2349,12 +2831,12 @@ function cardScorecard(){
       unbounded below, so one bad gauge moves a mean and cannot move a median.</p>
     <p class="cap" style="margin-top:-4px"><b>The two CRPS rows divide to give
       CRPSS in the pooled column, and not in the median one.</b> Pooled, both are
-      ratios of the same sums, so ${num(1 - (p.crps_abs/p.crps_ref_abs), 2)} is
+      ratios of the same sums, so ${num(1 - (p.crps_on_retro_abs/p.crps_retro_abs), 2)} is
       exactly the pooled CRPSS above. Down the median column they are the medians
       of two separate distributions: a median of ratios is not the ratio of
       medians, and dividing them gives
-      ${num(1 - (h.crps_med/h.crps_ref_med), 2)} against the
-      ${num(h.crpss_med)} actually measured. Read each row on its own.</p>
+      ${num(1 - (h.crps_on_retro_med/h.crps_retro_med), 2)} against the
+      ${num(h.crpss_retro_med)} actually measured. Read each row on its own.</p>
   </div>`;
 }
 
@@ -2365,11 +2847,16 @@ function cardByLead(){
   const thin = !s.planned || (s.inits || 0) < s.planned * 0.25;
   const skill = chartLine({
     title: "Skill by lead day", x, xlab: "lead day", ylab: "skill score",
-    ref: 0, refName: "no skill vs climatology", dec: 2,
+    ref: 0, refName: "no skill vs the retrospective", dec: 2,
+    /* The retrospective reference, matching the scorecard above and the one
+       CRPSS layer on the map. The fair line is exact rather than approximate
+       here: n == n_retro on every row of the retrospective table, so the
+       crps_fair the server joins in covers exactly the days the denominator
+       covers. */
     series: [
-      {n: "CRPSS, pooled", v: L.map(r => r.crpss)},
-      {n: "CRPSS, pooled (fair)", v: L.map(r => r.crpss_fair)},
-      {n: "CRPSS, median", v: L.map(r => r.crpss_med)},
+      {n: "CRPSS, pooled", v: L.map(r => r.crpss_retro)},
+      {n: "CRPSS, pooled (fair)", v: L.map(r => r.crpss_retro_fair)},
+      {n: "CRPSS, median", v: L.map(r => r.crpss_retro_med)},
     ]});
   return `<div class="card">
     <h3>${mex("crpss", "Skill by lead day")}</h3>
@@ -2377,9 +2864,9 @@ function cardByLead(){
       lead is better sampled than another — each rests on about
       ${Math.round((OVW.head.pairs||0)/15).toLocaleString()} pairs.</p>
     <div class="ovwgrid">
-      <div><h4>Skill against climatology</h4>${skill}
-        <div class="sparkcap">Above the dashed line the forecast beats the gauge's own
-          seasonal climatology. The pooled and median CRPSS lines are the same
+      <div><h4>Skill against the retrospective</h4>${skill}
+        <div class="sparkcap">Above the dashed line the forecast beats the same model
+          driven by reanalysis. The pooled and median CRPSS lines are the same
           quantity computed two ways — the vertical gap between them <i>is</i> the
           pooling effect, drawn to scale. Read the <b>level</b>, not the slope:
           the slope mixes lead with target date.</div>
@@ -2397,11 +2884,13 @@ function cardByLead(){
         <b>Pooled</b> sums raw scores across gauges, so a river carrying a
         thousand cumecs outweighs a hundred small ones — it answers "across all
         the water, how much of the error did the forecast remove". It is a
-        weighted mean of the per-gauge scores with each gauge's climatology
-        error as its weight, and that weight is concentrated: the heaviest 100
-        gauges of ${(OVW.head.gauges||0).toLocaleString()} carry about half of
-        it. <b>Median</b> answers "how does a typical gauge do" and gives the
-        Amazon and a creek one vote each.</p>
+        weighted mean of the per-gauge scores with each gauge's REFERENCE error
+        as its weight, and that weight is concentrated: the heaviest 100 gauges
+        of ${(OVW.head.crpss_retro_gauges||0).toLocaleString()} carry 54% of it
+        (51% when the reference was climatology, so swapping the reference
+        concentrated the weight slightly rather than evening it out).
+        <b>Median</b> answers "how does a typical gauge do" and gives the Amazon
+        and a creek one vote each.</p>
         <p class="cap">Neither is wrong and the gap between them is the finding,
         not a defect. What is <i>not</i> usable is a plain unweighted mean: skill
         scores are unbounded below, a flat gauge where climatology is near
@@ -2414,8 +2903,8 @@ function cardByLead(){
         ${L.map(r => `<tr><td>day ${r.lead}</td>
           <td class="num">${(r.pairs||0).toLocaleString()}</td>
           <td class="num">${r.crps == null ? "—" : r.crps.toFixed(1)}</td>
-          <td class="num">${r.crpss == null ? "—" : r.crpss.toFixed(3)}</td>
-          <td class="num">${r.crpss_med == null ? "—" : r.crpss_med.toFixed(3)}</td>
+          <td class="num">${r.crpss_retro == null ? "—" : r.crpss_retro.toFixed(3)}</td>
+          <td class="num">${r.crpss_retro_med == null ? "—" : r.crpss_retro_med.toFixed(3)}</td>
           <td class="num">${r.sr_med == null ? "—" : r.sr_med.toFixed(3)}</td></tr>`).join("")}
       </tbody></table></details>
   </div>`;
@@ -2531,13 +3020,15 @@ function cardRpss(){
 
   const line = chartLine({
     title: "RPSS by lead day", x, xlab: "lead day",
-    ylab: "RPSS", ref: 0, refName: "no skill vs climatology", dec: 3,
-    // BOTH LINES, because the box used to tell the reader to "read only the
-    // conditioned line" when only one was drawn -- advice about a choice that
-    // did not exist. Drawn together, the gap between them IS the conditioning
-    // effect, and at this resolution it is real: roughly half the deficit.
-    series: [{n: "median, gauges that flooded", v: L.map(r => r.rpss_med_wet)},
-             {n: "median, every gauge scored",  v: L.map(r => r.rpss_med)}]});
+    ylab: "RPSS", ref: 0, refName: "no skill vs the retrospective", dec: 3,
+    /* Pooled and median, matching the CRPSS card, rather than the conditioned
+       and unconditioned medians this used to draw. The conditioning was there
+       because the CLIMATOLOGY reference is degenerate on a quiet gauge -- 0/0,
+       no reference at all, nulled out of the median. Against the retrospective
+       that barely happens: 104 gauges of 13,344 are left without a
+       denominator, so there is almost nothing to condition away. */
+    series: [{n: "RPSS, pooled", v: L.map(r => r.rpss_retro)},
+             {n: "RPSS, median", v: L.map(r => r.rpss_retro_med)}]});
 
   const counts = chartBar({
     w: 400, h: 240, v: nWet, hi: Math.max(...nWet, 1),
@@ -2555,14 +3046,15 @@ function cardRpss(){
       forecast was in cumecs, this asks whether it put its probability in the
       right band. It has its own card because it runs on its own sample.</p>
     <div class="ovwgrid">
-      <div><h4>Skill against climatology</h4>${line}
-        <div class="sparkcap">Above the dashed line the forecast beats the gauge's
-          own seasonal climatology at placing the flood in the right band.
-          <b>Both lines sit below it at every lead</b>: the forecast is
-          marginally <i>worse</i> than climatology, not better. Read the upper
-          line — gauges that actually crossed RP2 are the ones whose categories
-          were exercised. The gap to the lower line is what including every
-          scored gauge-lead costs, and it is about half the deficit again.</div></div>
+      <div><h4>Skill against the retrospective</h4>${line}
+        <div class="sparkcap">Above the dashed line the forecast beats the same
+          model driven by reanalysis at placing the day in the right
+          return-period band. <b>Both lines sit below it</b>: the forecast is
+          worse, by −0.09 pooled — but against the gauge's climatology the same
+          score is −0.83, so most of that deficit was the reference and not the
+          forecast. What remains is still worth stating plainly: a single
+          deterministic line puts the day in the right band more often than the
+          51-member ensemble does.</div></div>
       <div><h4>Gauges behind each point</h4>${counts}
         <div class="sparkcap">Each bar is how many gauges crossed RP2 at that lead
           and could therefore contribute. It falls from ${first.toLocaleString()}
@@ -3235,7 +3727,7 @@ rpss: {
     than charging it for a systematic offset between model and gauge — which
     this model has. It also means an RPSS here is not comparable with one that
     put both sides on the gauge's ladder.</p>
-    <h4>Why the unconditional version is not on the scorecard</h4>
+    <h4>Why the scorecard shows it unconditioned</h4>
     <p>On a river that never approaches its own RP2, every member sits in the
     bottom band every day and RPS is exactly zero — but <b>so is the
     reference</b>, because the gauge's own climatological bands are just as
@@ -3248,8 +3740,9 @@ rpss: {
     <p>So <b>conditioning on flooded gauges barely does anything</b> —
     −0.0369 unconditional against −0.0368 conditioned. The degenerate gauges
     were already removed by the reference guard, and of the 13,333 that get a
-    score only 115 did not flood. Condition because it is the honest sample, not
-    because it rescues the number.</p>
+    score only 115 did not flood. So the scorecard carries one RPSS row rather
+    than two: a conditioned row beside it repeated the same number and implied a
+    distinction these figures do not support.</p>
     <p>What conditioning does <b>not</b> fix is the per-day reference. Even on
     gauges that flooded, climatology's RPS averages <b>0.006 per day</b> against
     a possible 3: the bottom band is right on almost every day of the year and
@@ -3257,8 +3750,8 @@ rpss: {
     near-zero quantities. That is the argument for scoring status bands as well
     — see <code>s5i_hydrosos_rps.py</code>, whose reference is a closed form
     that cannot approach zero.</p>
-    <p>The same caution applies to the <b>"RPSS, every day" map layer</b>, which
-    is still unconditioned.</p>`,
+    <p>The scorecard row and the <b>"RPSS, every day" map layer</b> are the same
+    unconditioned score, so the two can be read against each other.</p>`,
   src: "Categories and sums in <code>s5c_score_grid.py</code>; the skill ratio in <code>serve_map.py</code>. The app's version is <code>src/lib/metrics/rps.ts</code>.",
   live(){
     const h = OVW.head || {}; if (h.rpss_noref == null) return "";
@@ -3698,6 +4191,7 @@ crpss_retro: {
    correctly gets no derivation. */
 const LAYER_DOC = {
   grid_crpss: "crpss", grid_crpss_retro: "crpss_retro",
+  grid_rpss_retro: "rpss", grid_bss_rp2_retro: "bss",
   grid_rpss: "rpss",
   grid_spread_ratio: "spread_ratio", grid_bss_rp2: "bss",
   grid_rank_above: "rank", grid_rank_below: "rank",
@@ -3768,13 +4262,23 @@ const GROUPS = [
   {k:"shareable", n:"Rights"},
   {k:"river_status", n:"Assignment"},
   {k:"grade", n:"Match grade"},
+  /* Added so the tier question can be answered in the page rather than from a
+     query: group any every-day metric by this and the A and B rows sit side by
+     side. The answer for the two metrics the tier bears on is not the obvious
+     one -- tier B scores BETTER pooled, -0.015 RPSS against tier A's -0.105 --
+     so the filter beside it is about what the numbers are defensible on, not
+     about removing a drag on them. */
+  {k:"fit_tier_all", n:"Fit tier"},
 ];
 /* The group table is no longer tied to whichever layer the map happens to be
    on. The summary page is a fixed statement of the result, so a reader who
    left the map on "record completeness" should not find the summary
    cross-tabbing record completeness. It gets its own metric picker, and its
    own lead and level, reaching every layer the map can draw. */
-let grpKey = "grid_crpss", grpLead = 3, grpLevel = 0;
+let grpKey = "grid_crpss_retro", grpLead = 3, grpLevel = 0;
+/* That default has to be a layer the picker below still offers: it filters on
+   pickable(), so a hidden key would leave the select showing nothing while the
+   table cross-tabbed it anyway. */
 
 function renderSummary(){
   const el = $("grp");
@@ -4005,7 +4509,8 @@ $("minev").oninput = e => { filt.minev = +e.target.value;
   $("minevOut").textContent = filt.minev ? "≥ " + filt.minev : "any";
   afterFilterChange(); };
 for (const [id, key] of [["fAssigned","assigned"],["fScored","scored"],
-                         ["fGrid","grid"],["fDiscg","discharge"]]){
+                         ["fGrid","grid"],["fDiscg","discharge"],
+                         ["fTierA","tierA"]]){
   $(id).onclick = () => {
     filt[key] = !filt[key];
     $(id).setAttribute("aria-pressed", String(filt[key]));
@@ -4020,7 +4525,9 @@ $("fStreams").onclick = e => {
 };
 
 $("reset").onclick = () => {
-  filt = {assigned:true, scored:false, grid:false, discharge:false, minev:0};
+  filt = {assigned:true, scored:false, grid:false, discharge:false,
+          tierA:false, minev:0};
+  $("fTierA").setAttribute("aria-pressed","false");
   $("fAssigned").setAttribute("aria-pressed","true");
   $("fScored").setAttribute("aria-pressed","false");
   $("fGrid").setAttribute("aria-pressed","false");
