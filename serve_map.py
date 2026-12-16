@@ -90,6 +90,152 @@ CRPSS_RETRO_EV = C.OUT / "crpss_retro_events.parquet"
 SERIES_DIST = Path(os.environ.get("GAUGE_EVAL_SD",
                                   str(C.OUT / "series_distance.parquet")))
 
+# ---------------------------------------------------------- the retrospective
+# The sibling repo geoglows-historical-eval scores the retrospective against
+# these same gauges and writes one vpu<N>_metrics.parquet per VPU. Point
+# GAUGE_EVAL_HIST_DIR at one of its global output directories -- the same thing
+# its own `serve.py --global <dir>` reads -- and the map gains a Retrospective
+# layer group. Unset, every layer and panel row below is simply absent.
+#
+# JOIN ON THE GAUGE, NEVER ON THE REACH. A reach id is an identifier inside one
+# model network: the gauge database's final_river_id is a v2-era assignment,
+# matched by area and distance against the v2 network, so it does not survive a
+# model version change -- and nobody has yet checked whether a reach id present
+# in both v2 and v3 is still the same river. A gid is a real-world gauge and
+# does survive. Measured cost of choosing the gauge key: 4 points of coverage
+# (94.4% of the every-day-scored gauges against 98.3%), because a forecast
+# gauge that lost the historical run's per-reach deduplication has no row here
+# even though its reach does. The alternative buys those 4 points by handing a
+# gauge its NEIGHBOUR's score, and 36,329 gauges here share a reach with
+# another one.
+#
+# WHICH MODEL. The historical runs come in v2 and v3 flavours and the forecast
+# archive is v2, so this should normally point at a v2 run: the retrospective
+# earns its place as a reference by being the SAME model driven by reanalysis,
+# and a v3 reference under a v2 forecast would carry a model-version difference
+# as if it were forecast skill. Nothing here hard-codes that -- the label is
+# read from the run's own run.json, so when the v3 reforecasts land and the
+# forecast side moves, this moves with it and the page relabels itself.
+HIST_DIR = Path(os.environ.get("GAUGE_EVAL_HIST_DIR", ""))
+
+# page name -> column in vpu<N>_metrics.parquet. Full record, every day the
+# gauge and the model both have, NOT the flood windows -- the `retro_*` columns
+# already on the map are a median of per-run KGEs over 15-day event windows and
+# are a different number: +0.273 against -0.093 at the median gauge, measured
+# on the 10,083 gauges carrying both. They are kept apart by `s:` in the layer
+# picker so the two can never be read as one quantity.
+HIST_COLS = {
+    "h_kge":    "kge_2012",
+    "h_nse":    "nse",
+    "h_r":      "r",
+    "h_pbias":  "pbias_pct",
+    "h_ssclim": "ss_clim",
+    # The same comparison on ABSOLUTE error. Both are shipped because they
+    # disagree: the historical app measured 53.8% of gauges beating
+    # climatology on squared error against 62.4% on absolute error, a 13%
+    # disagreement, so "beats climatology" is not one number and the summary
+    # reports both rather than picking the flattering one.
+    "h_ssclim_mae": "ss_clim_mae",
+    "h_n":      "n_pairs",
+}
+# Per calendar month, for the GAUGE PANEL only. Twelve values x 94,409 gauges
+# x three metrics would dwarf the opening payload; the historical app measured
+# its own monthly arrays at 63% of its bytes and moved them behind a per-gauge
+# endpoint for exactly this reason. Same split here.
+HIST_MONTHLY = {"h_kge_m": "kge_2012", "h_nse_m": "nse", "h_pbias_m": "pbias_pct"}
+# Decision mode: one verdict per gauge rather than a number, from
+# vpu<N>_decisions.parquet. Panel only, for now.
+HIST_VERDICTS = ["hs_verdict", "tr_verdict", "fl_verdict", "fl_csi"]
+
+_hist: dict[int, dict] | None = None
+_hist_meta: dict = {}
+
+
+def load_hist() -> dict[int, dict]:
+    """gid -> one gauge's row from the historical run. Empty if not configured.
+
+    The metrics parquet carries no gid: its identity is `fname`, the flattened
+    {ISO_A3}_{provider}_{station}.csv spelling. This rebuilds that from the
+    gauge database exactly as the historical repo's kge_map.py builds it, and
+    uses it as the bridge. The per-VPU files do NOT share a schema -- a VPU
+    with no fittable return period is missing the whole contingency block --
+    so every read of them needs union_by_name.
+    """
+    global _hist, _hist_meta
+    if _hist is not None:
+        return _hist
+    _hist = {}
+    if not str(HIST_DIR) or not HIST_DIR.is_dir():
+        return _hist
+    if not sorted(HIST_DIR.glob("vpu*_metrics.parquet")):
+        print(f"  no vpu*_metrics.parquet in {HIST_DIR.name} -- "
+              "the Retrospective layers will be absent")
+        return _hist
+    if not C.GAUGE_DB.exists():
+        print(f"  {HIST_DIR.name}: no gauge database, so no fname->gid bridge")
+        return _hist
+
+    con = duckdb.connect()
+    con.execute(f"pragma threads={C.DUCKDB_THREADS}")
+    con.execute(f"attach '{C.GAUGE_DB}' as gdb (read_only)")
+    con.execute("""
+        create or replace table bridge as
+        select l.gid,
+               p.country || '_' ||
+                 case when p.provider like p.country || '-%'
+                      then substr(p.provider, length(p.country) + 2)
+                      else p.provider end
+                 || '_' || l.gauge_id || '.csv' as fname
+          from gdb.locations l join gdb.providers p using (provider_id)
+         where coalesce(l.n_discharge, 0) > 0
+    """)
+
+    mcols = [f"{c}_m{m:02d}" for c in dict.fromkeys(HIST_MONTHLY.values())
+             for m in range(1, 13)]
+    sel = list(dict.fromkeys(list(HIST_COLS.values()) + mcols))
+    mdf = con.execute(
+        f"select b.gid, {', '.join('h.' + c for c in sel)} "
+        f"from read_parquet('{HIST_DIR}/vpu*_metrics.parquet', "
+        "union_by_name=true) h join bridge b using (fname)").df()
+    for rec in mdf.to_dict("records"):
+        _hist[int(rec["gid"])] = rec
+
+    dfiles = sorted(HIST_DIR.glob("vpu*_decisions.parquet"))
+    if dfiles:
+        try:
+            ddf = con.execute(
+                f"select b.gid, {', '.join('d.' + c for c in HIST_VERDICTS)} "
+                f"from read_parquet('{HIST_DIR}/vpu*_decisions.parquet', "
+                "union_by_name=true) d join bridge b using (fname)").df()
+            for rec in ddf.to_dict("records"):
+                row = _hist.get(int(rec["gid"]))
+                if row is not None:
+                    row.update(rec)
+        except Exception as exc:
+            print(f"  {HIST_DIR.name}: decisions skipped: {exc}")
+
+    # The run's own account of what it scored, so the page can label the model
+    # rather than assume it. Every run.json carries both.
+    for rj in sorted(HIST_DIR.glob("vpu*_run.json"))[:1]:
+        try:
+            j = json.loads(rj.read_text())
+            # verdict_schema travels with the rest because the decision
+            # verdicts are integer CODES whose meaning lives in the other
+            # repository. The page carries one schema's labels and refuses to
+            # name a code from any other, which is the only way a renumbering
+            # over there shows up here as a missing block rather than as
+            # confidently wrong words.
+            _hist_meta = {k: j.get(k) for k in
+                          ("label", "model_source", "date_start", "date_end",
+                           "kge_col", "kge_label", "verdict_schema")}
+        except Exception:
+            pass
+    lab = _hist_meta.get("label") or HIST_DIR.name
+    print(f"  retrospective: {len(_hist):,} gauges from {HIST_DIR.name} "
+          f"({lab}, {_hist_meta.get('date_start')} to "
+          f"{_hist_meta.get('date_end')})")
+    return _hist
+
 
 # Columns every gauge has. Sent for all n rows.
 GAUGE_COLS = [
@@ -270,6 +416,24 @@ def build_payload() -> bytes:
         idx = {v: i for i, v in enumerate(levels)}
         enums[c] = [str(v) for v in levels]
         cols[c] = [idx.get(v, -1) if v is not None else -1 for v in vals]
+
+    # The retrospective half. These ride in `cols`, alongside every gauge,
+    # rather than in the `scored` subset below, because the two halves do not
+    # cover the same gauges: the historical run reaches ~48,000 and the
+    # forecast ~22,000, and about 26,000 gauges have a retrospective score and
+    # no forecast at all. Putting them in `scored` would silently drop those.
+    hist = load_hist()
+    if hist:
+        for name, src_col in HIST_COLS.items():
+            # h_n is a tally of paired days. r4() keeps FOUR SIGNIFICANT
+            # FIGURES, which is right for a score and wrong for a count --
+            # 27,759 days would be served as 27,760.
+            fin = (lambda v: None if v is None or v != v
+                   else (int(v) if name == "h_n" else r4(v)))
+            cols[name] = [fin((hist.get(int(g)) or {}).get(src_col))
+                          for g in df.gid]
+        _meta["hist"] = dict(_hist_meta)
+        _meta["hist"]["gauges"] = len(hist)
 
     # The forecast half, for the gauges that have one.
     pos = {int(g): i for i, g in enumerate(df.gid)}
@@ -1490,6 +1654,32 @@ def gauge_detail(gid: int) -> dict:
             # precision the gauge does not have.
             s = str(v)
             out[k] = s[:10] if s.endswith(" 00:00:00") else s
+
+    # The retrospective's own skill at this gauge, including the per-month
+    # breakdown the opening payload deliberately leaves out. `h_*` names match
+    # the map layers; `*_m` are twelve values, January first, with None where
+    # that month had too few paired days to score.
+    hist = load_hist()
+    hrow = hist.get(int(gid))
+    if hrow:
+        out["hist"] = dict(_hist_meta)
+        for name, src_col in HIST_COLS.items():
+            v = hrow.get(src_col)
+            out[name] = (None if v is None or v != v
+                         else (int(v) if name == "h_n" else r4(v)))
+        for name, src_col in HIST_MONTHLY.items():
+            out[name] = [
+                (lambda v: None if v is None or v != v else r4(v))(
+                    hrow.get(f"{src_col}_m{m:02d}"))
+                for m in range(1, 13)]
+        for k in HIST_VERDICTS:
+            v = hrow.get(k)
+            if v is None or (isinstance(v, float) and v != v):
+                out[k] = None
+            elif isinstance(v, float):
+                out[k] = r4(v)
+            else:
+                out[k] = v if isinstance(v, (int, bool, str)) else str(v)
 
     # The full rank histogram for this gauge, summed over every lead. It is not
     # in gauge_map.parquet because 52 counts per gauge x 94,409 gauges would

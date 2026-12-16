@@ -304,6 +304,22 @@ body.resizing{ cursor:col-resize; user-select:none }
   padding:16px 18px; margin-bottom:16px; box-shadow:var(--shadow);
 }
 .card h3{margin:0 0 3px; font-size:14px}
+/* Stat tiles for the retrospective summary. auto-fit rather than a fixed
+   column count so five tiles reflow instead of overflowing when the gauge
+   panel is dragged wide. */
+.tiles{
+  display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr));
+  gap:10px; margin-top:12px;
+}
+.tile{
+  background:var(--panel-2); border:1px solid var(--rule); border-radius:8px;
+  padding:10px 12px; display:flex; flex-direction:column; gap:3px;
+}
+.tile .k{font-size:11px; color:var(--ink-3); text-transform:uppercase;
+  letter-spacing:.4px}
+.tile .v{font-size:21px; font-weight:650; line-height:1.15;
+  font-variant-numeric:tabular-nums}
+.tile .sub{font-size:11px; color:var(--ink-3); line-height:1.45}
 .sect{margin:26px 2px 14px}
 .sect:first-child{margin-top:4px}
 .sect h2{
@@ -562,7 +578,18 @@ const gsLabel = l => l.s ? l.g + " \u00b7 " + l.s : l.g;
    the flag: a hidden layer is still scored, still in the payload, and may still
    be read by code that names its key (grid_pairs gates the every-day panel at
    coversOf(), which is why hiding it must not mean dropping it). */
-const pickable = l => !l.hide;
+/* A layer whose data is not in this payload is not pickable either. The
+   Retrospective group is OPTIONAL -- it exists only when the server was
+   pointed at a geoglows-historical-eval run via GAUGE_EVAL_HIST_DIR -- and
+   without that its layers would otherwise sit in the picker looking real and
+   throw on the first draw, because valueAt() reads D.cols[l.k][i] and
+   D.cols.h_kge would be undefined. An absent group vanishes from the picker
+   entirely rather than offering five empty maps. */
+const hasData = l => !D ? true
+  : l.derive ? true
+  : l.scored ? !!(D.score && l.k in D.score)
+  : !!(D.cols && l.k in D.cols);
+const pickable = l => !l.hide && hasData(l);
 
 const LAYERS = [
  /* ---- what is known about the gauge itself. Covers all 94,409. ---------- */
@@ -939,7 +966,104 @@ const LAYERS = [
   lo:0, hi:60, dec:0,
   how:{src:"The per-run rows for this gauge.", op:"A count — events multiplied by the ladder rungs that were fetched for them.", per:"More runs is a better-determined gauge, not a better model.", by:"s9_gauge_map.py"},
   note:"Events × ladder rungs. More runs is a better-determined gauge, not a better model."},
+
+ /* ---- the retrospective: how good the MODEL is, before any question of the
+    forecast. Joined at serve time from geoglows-historical-eval; absent
+    unless GAUGE_EVAL_HIST_DIR points at one of its global output folders.
+
+    THE TWO SAMPLES IN THIS GROUP ARE NOT COMPARABLE and that is why they are
+    separated by `s:` rather than listed together. Full record is every day
+    the gauge and the model both have, 1950-2025. Flood windows is a median of
+    per-run KGEs over 15-day event windows inside the forecast archive. On the
+    10,083 gauges carrying both, the same model reads +0.273 full-record and
+    -0.093 on flood windows. One model, two tests, a 0.37 gap -- putting them
+    under one picker entry would make that gap invisible.
+
+    These layers describe whichever model the historical run scored, which the
+    page reads from its run.json rather than assuming. ------------------- */
+ {k:"h_kge", g:"Retrospective", s:"Full record", n:"KGE′ (Kling 2012)", kind:"div",
+  lo:-1, hi:1, mid:-0.41, dec:2,
+  how:{src:"The retrospective and the gauge, every day both have, over the historical run's whole window.", op:"KGE′ = 1 − √((r−1)² + (β−1)² + (γ−1)²), with γ the coefficient of variation ratio rather than the standard-deviation ratio.", per:"One value per gauge. No pooling and no lead dimension — the retrospective has neither.", by:"geoglows-historical-eval kge_map.py; joined here on the gauge, never on the reach"},
+  note:"How well the model reproduces this gauge when it is driven by reanalysis instead of a forecast — the ceiling the forecast is working under. The colour turns at −0.41, not 0: that is the KGE′ a forecast of the mean flow scores, so it is where the model stops being worth more than a constant."},
+
+ {k:"h_nse", g:"Retrospective", s:"Full record", n:"NSE", kind:"div",
+  lo:-1, hi:1, mid:0, dec:2,
+  how:{src:"The same paired days as KGE′ above.", op:"1 − Σ(sim − obs)² ÷ Σ(obs − mean obs)².", per:"One value per gauge.", by:"geoglows-historical-eval kge_map.py"},
+  note:"Nash–Sutcliffe efficiency on the full record. Zero is the mean-flow benchmark, so anything below the midpoint means the model is worse than quoting this gauge's long-run average."},
+
+ {k:"h_r", g:"Retrospective", s:"Full record", n:"Correlation r", kind:"seq",
+  pal:SEQ_BLUE, lo:0, hi:1, dec:2,
+  how:{src:"The same paired days.", op:"Pearson correlation of daily discharge.", per:"One value per gauge.", by:"geoglows-historical-eval kge_map.py"},
+  note:"Timing and shape alone, with the level and the spread divided out. A gauge can be dark here and still poor on KGE′ — that is the case where the model gets the rises right and the magnitude wrong."},
+
+ {k:"h_pbias", g:"Retrospective", s:"Full record", n:"Bias, % of mean", kind:"div",
+  lo:-100, hi:100, mid:0, dec:0, unit:"%",
+  how:{src:"The same paired days.", op:"100 × Σ(sim − obs) ÷ Σ obs.", per:"One value per gauge.", by:"geoglows-historical-eval kge_map.py"},
+  note:"Signed, so it answers “too much water or too little” rather than “how far out”. Positive is a model running wet at this gauge."},
+
+ {k:"h_ssclim", g:"Retrospective", s:"Full record", n:"Beats the gauge's climatology", kind:"div",
+  lo:-1, hi:1, mid:0, dec:2,
+  how:{src:"The retrospective's squared error and the squared error of the gauge's own day-of-year climatology, over the same days.", op:"1 − Σ(sim − obs)² ÷ Σ(clim − obs)².", per:"One value per gauge.", by:"geoglows-historical-eval kge_map.py"},
+  note:"The retrospective against the seasonal cycle a reader could have written down from this gauge's own record. Above zero the model is adding something the calendar does not already say."},
+
+ /* Hidden for the same reason as "Days scored" on the forecast side: a tally
+    is a property of the record, not of the model, and it crowds the picker. */
+ {k:"h_n", g:"Retrospective", s:"Full record", n:"Days scored", kind:"seq",
+  hide:1, pal:SEQ_BLUE, lo:0, hi:20000, dec:0,
+  how:{src:"The paired daily series.", op:"A count of days the gauge and the model both have.", per:"One value per gauge.", by:"geoglows-historical-eval kge_map.py"},
+  note:"How many paired days are behind the scores above. A thin record makes every other layer in this group less certain."},
+
+ {k:"retro_kge", g:"Retrospective", s:"Flood windows", n:"KGE, 15-day event windows", kind:"div",
+  lo:-1, hi:1, mid:-0.41, dec:2, scored:1,
+  how:{src:"The reanalysis-driven run and the gauge inside each scored flood window.", op:"KGE per run over the 15-day window, then the median across this gauge's runs.", per:"Median over runs, so a gauge with one event and a gauge with forty read the same way.", by:"s9_gauge_map.py, from the per-run rows"},
+  note:"The SAME model as the full-record layers, scored only inside flood windows. The median gauge reads −0.09 here against +0.27 on its whole record — one model, two tests. A 15-day window cannot see seasonality or long-run bias, which is most of what KGE′ is for, so read this as “how it does in a flood” and not as a verdict on the model."},
+
+ {k:"d_kge", g:"Retrospective", s:"Flood windows", n:"Forecast minus retrospective", kind:"div",
+  lo:-1, hi:1, mid:0, dec:2, scored:1,
+  how:{src:"Both KGEs for the same run and the same window.", op:"The difference is taken PER RUN, before the median — so the gauge's own error sits in both terms and cancels. Taking two medians and subtracting them would not.", per:"Median of per-run differences.", by:"s9_gauge_map.py"},
+  note:"Above zero the forecast beat the reanalysis-driven run on this gauge's floods; below it, the forecast lost to the same model given perfect weather. This is the paired form, so it is a cleaner read than comparing the two layers above by eye."},
 ];
+
+/* Decision mode's verdicts, copied from geoglows-historical-eval's own tables.
+   They arrive as integer CODES, and their meaning lives in that repository,
+   not this one -- so the schema number travels with them and the panel refuses
+   to name a code from any other version. A renumbering over there then shows
+   up here as a missing block with a line saying why, instead of as three
+   confidently wrong words. Keep VERDICT_SCHEMA in step with `verdict_schema`
+   in that repo's run.json when these tables are updated. */
+const VERDICT_SCHEMA = 2;
+const VERDICT_LABEL = {
+  hs_verdict: "Identifies severe low flow",
+  tr_verdict: "Sees how the river is changing",
+  fl_verdict: "Shows a flood when the river floods",
+};
+const VERDICTS = {
+  hs_verdict: [
+    {v: 3, label:"Yes",     note:"catches at least half of severe dry months"},
+    {v: 2, label:"Mostly",  note:"catches a third to a half"},
+    {v: 1, label:"Weakly",  note:"better than luck, catches under a third"},
+    /* NOT "no better than luck": the test is one-sided, so it cannot assert
+       equality with luck, only that the hits fall inside the range luck alone
+       produces. */
+    {v: 0, label:"No",      note:"hits are within what luck alone would produce"},
+    {v:-1, label:"Can't say", note:"not enough data to judge"},
+  ],
+  tr_verdict: [
+    {v: 3, label:"Agrees",      note:"both see a trend, same direction"},
+    /* Deliberately not a pass: it is the model being silent where there was
+       nothing to detect, which is most gauges. */
+    {v: 2, label:"Nothing",     note:"neither finds a trend — not a pass mark"},
+    {v: 1, label:"Misses it",   note:"the river is changing, the model does not see it"},
+    {v: 0, label:"Invents one", note:"the model reports a trend the gauge does not show"},
+    {v:-1, label:"Can't say",   note:"not enough data to judge"},
+  ],
+  fl_verdict: [
+    {v: 2, label:"Strong",     note:"as many hits as misses and false alarms combined"},
+    {v: 1, label:"Beats luck", note:"better than chance, but well short of that"},
+    {v: 0, label:"No",         note:"cannot be shown to beat luck"},
+    {v:-1, label:"Can't say",  note:"fewer than 5 floods on record"},
+  ],
+};
 
 /* ---------------------------------------------------------------- app state */
 let D = null;                      // the payload
@@ -1615,6 +1739,71 @@ async function showGauge(i, quiet){
         : ""}</div></section>`;
   }
 
+  /* The retrospective, placed ABOVE the every-day scores on purpose: those
+     scores all divide by it, so a reader meets the reference before the
+     ratio. Absent unless the server was pointed at a historical run. */
+  if (g.h_kge !== null && g.h_kge !== undefined){
+    const hm = g.hist || {};
+    html += `<section><h3>Retrospective</h3>
+      <div class="warnbox">The model driven by <b>reanalysis</b> instead of a
+      forecast${hm.label ? ` \u2014 <b>${hm.label}</b>` : ""}${
+        hm.date_start ? `, ${hm.date_start} to ${hm.date_end}` : ""}. This is
+      the ceiling the forecast below is working under: where this is poor, a
+      poor forecast is the model's doing rather than the weather's.</div>
+      <dl class="kv">
+      ${row("KGE\u2032 (Kling 2012)", fmt(g.h_kge))}
+      ${row("NSE", fmt(g.h_nse))}
+      ${row("Correlation r", fmt(g.h_r))}
+      ${row("Bias", fmt(g.h_pbias, 0, "%"))}
+      ${row("Beats the gauge's climatology", fmt(g.h_ssclim))}
+      ${row("Days scored", (g.h_n || 0).toLocaleString())}
+      </dl>`;
+    const MON = ["J","F","M","A","M","J","J","A","S","O","N","D"];
+    html += spark(g.h_kge_m, "KGE\u2032 by calendar month", "month",
+      "KGE\u2032",
+      "One point per calendar month, scored on that month's days only across " +
+      "the whole record. The dashed line is zero; a forecast of this gauge's " +
+      "mean flow scores \u22120.41, so a month below that is worse than a " +
+      "constant. A flat line means the model is equally good all year \u2014 a " +
+      "dip is a season it does not have.",
+      null, MON, [-1, 1]);
+    if (g.h_pbias_m && g.h_pbias_m.some(v => v !== null && v !== undefined))
+      html += spark(g.h_pbias_m, "Bias by calendar month", "month",
+        "% of mean",
+        "Signed, so above the dashed zero the model runs wet that month and " +
+        "below it runs dry. A bias that changes sign through the year is a " +
+        "seasonality error, not a calibration offset.",
+        null, MON, null);
+    /* Decision mode's verdicts, when the historical run wrote them. These are
+       categories, not numbers, and are printed rather than coloured: the map
+       has no layer for them yet. */
+    const named = k => {
+      const v = g[k], st = VERDICTS[k];
+      if (v === null || v === undefined || !st) return "";
+      const s = st.find(s => s.v === Math.round(v));
+      return s ? `${s.label} <span style="color:var(--ink-3)">\u2014 ${s.note}</span>` : "";
+    };
+    if (hm.verdict_schema === VERDICT_SCHEMA &&
+        Object.keys(VERDICTS).some(k => named(k))){
+      html += `<dl class="kv" style="margin-top:12px">
+        ${Object.entries(VERDICT_LABEL).map(([k, lab]) =>
+            row(lab, named(k) || "\u2014")).join("")}
+        ${row("Flood CSI", fmt(g.fl_csi))}
+        </dl>
+        <div class="sparkcap">Verdicts from the historical run's decision
+        mode \u2014 a judgement per gauge rather than a score, aimed at a reader
+        who does not want a KGE. Reported here only; the map does not colour
+        by them yet.</div>`;
+    } else if (hm.verdict_schema !== undefined &&
+               hm.verdict_schema !== VERDICT_SCHEMA){
+      html += `<div class="sparkcap">The historical run writes verdict schema
+        ${hm.verdict_schema}; this page only knows how to name schema
+        ${VERDICT_SCHEMA}, so the decision verdicts are left out rather than
+        labelled from the wrong table.</div>`;
+    }
+    html += "</section>";
+  }
+
   if (g.grid_pairs){
     const pc = v => (v === null || v === undefined) ? "\u2014" : (v*100).toFixed(1) + "%";
     html += `<section><h3>Every day, not just floods</h3>
@@ -2100,9 +2289,14 @@ function spark(arr, title, xlab, ylab, how, rungs, xticks, domain){
   });
   const zl = zero ? `<line x1="${pl}" x2="${w-pr}" y1="${Y(0).toFixed(1)}"
       y2="${Y(0).toFixed(1)}" stroke="#c3ccdc" stroke-dasharray="3 3"/>` : "";
+  /* A NUMBER in xticks is a return-period rung and is drawn "RP5"; a STRING
+     is drawn verbatim. That split is what lets the monthly curves label their
+     axis J F M ... without this helper growing another parameter, and it
+     leaves every existing caller — all of which pass numbers — unchanged. */
   const tickLabels = (xticks || vals.map((_,i)=>i))
     .map((t,i) => `<text x="${X(i).toFixed(1)}" y="${h-17}" font-size="9"
-      fill="#7b88a1" text-anchor="middle">${xticks?"RP"+t:t}</text>`)
+      fill="#7b88a1" text-anchor="middle">${
+        xticks ? (typeof t === "string" ? t : "RP" + t) : t}</text>`)
     .filter((_,i) => xticks || i % 3 === 0).join("");
   return `<div style="margin-top:12px"><h3>${title}</h3>
     <svg class="spark" viewBox="0 0 ${w} ${h}" role="img" aria-label="${title}">
@@ -2150,6 +2344,157 @@ const OCAT = CAT;   // the map's categorical slots, reused -- one source of trut
 let OVW = null, ovwLevel = "2", ovwLead = "all", ovwZoom = false;
 
 /* ---- the two section headers ------------------------------------------ */
+/* ------------------------------------------------- the summary tab's two modes
+   The forecast half and the retrospective half answer different questions over
+   different years, so they get a mode switch rather than being stacked into one
+   page: a reader scrolling past "CRPSS +0.08" into "median KGE' +0.20" would
+   reasonably take the second as context for the first, and it is not -- one is
+   scored on the forecast archive from 2024-07 and the other on the whole
+   record, and the gauges only partly overlap.
+
+   The retrospective half is computed HERE, from the columns already in the
+   payload, rather than server-side like the forecast cards. That is a real
+   difference and the captions say so: these numbers move when the filter chips
+   move, and the forecast cards never do. */
+let sumMode = "forecast";
+
+function sumModeCtl(){
+  const hist = D && D.meta && D.meta.hist;
+  if (!hist || !hist.gauges) return "";
+  const b = (k, lab, sub) => `<button class="chip" data-summode="${k}"
+    aria-pressed="${sumMode === k}" title="${sub}">${lab}</button>`;
+  return `<div class="card" style="padding-bottom:14px">
+    <div class="ctl"><label>What this summary is about</label>
+      <div class="chips">
+        ${b("forecast", "The forecast",
+            "RFS ensemble forecasts against the gauges, on the forecast archive")}
+        ${b("retrospective", "The retrospective",
+            "the same model driven by reanalysis, over its whole record")}
+      </div></div>
+    <p class="cap" style="margin:10px 0 0">${sumMode === "retrospective"
+      ? `The model driven by <b>reanalysis</b> instead of a forecast &mdash;
+         <b>${hist.label || "a historical run"}</b>, ${hist.date_start} to
+         ${hist.date_end}, ${(hist.gauges || 0).toLocaleString()} gauges. This is
+         the ceiling the forecast works under. It is a different sample over
+         different years from the forecast half, so the two sets of numbers are
+         not rungs on one ladder.`
+      : `The forecast against the gauges, on the archive from
+         ${(D.meta.archive_start || "2024-07-01")} onward. Switch to
+         <b>the retrospective</b> for how well the same model does when the
+         weather is known.`}</p>
+  </div>`;
+}
+
+/* Every gauge that passes the current filters and carries a retrospective
+   score, as a plain array per metric. One pass, because five tiles and a
+   seven-row table off five separate passes over 94,409 gauges is the kind of
+   thing that makes a tab switch feel broken. */
+function retroVals(){
+  const keys = ["h_kge", "h_nse", "h_r", "h_pbias", "h_ssclim",
+                "h_ssclim_mae", "h_n"];
+  const out = {}; keys.forEach(k => out[k] = []);
+  let n = 0;
+  for (let i = 0; i < D.n; i++){
+    if (!visible(i)) continue;
+    if (D.cols.h_kge?.[i] == null) continue;
+    n++;
+    for (const k of keys){
+      const v = D.cols[k]?.[i];
+      if (typeof v === "number" && !Number.isNaN(v)) out[k].push(v);
+    }
+  }
+  out.n = n;
+  return out;
+}
+
+const pct = (arr, p) => {
+  if (!arr.length) return null;
+  const s = [...arr].sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.floor(p / 100 * s.length))];
+};
+
+/* KGE' of a forecast of the gauge's own mean flow. Not zero: 1 - √2 =
+   -0.41, which is where a constant lands, and it is the line the historical
+   app draws too. Zero would be a harsher bar than the metric means. */
+const KGE_NO_SKILL = -0.41;
+
+function cardRetroHeadline(){
+  const v = retroVals();
+  if (!v.n) return `<div class="card"><h3>The retrospective</h3>
+    <p class="cap">No gauge passing the current filters carries a
+    retrospective score.</p></div>`;
+  const share = (arr, test) => arr.length
+    ? (100 * arr.filter(test).length / arr.length) : null;
+  const beatFlat = share(v.h_kge, x => x >= KGE_NO_SKILL);
+  const beatClim = share(v.h_ssclim, x => x > 0);
+  const beatClimM = share(v.h_ssclim_mae, x => x > 0);
+  const tile = (k, val, sub) => `<div class="tile"><span class="k">${k}</span>
+    <span class="v num">${val}</span><span class="sub">${sub}</span></div>`;
+  return `<div class="card">
+    <h3>Headline</h3>
+    <div class="tiles">
+      ${tile("Gauges", v.n.toLocaleString(),
+        `median ${(pct(v.h_n, 50) || 0).toLocaleString()} paired days behind each score`)}
+      ${tile("Median KGE′", fmt(pct(v.h_kge, 50)),
+        `no-skill line at ${KGE_NO_SKILL}`)}
+      ${tile("Beat a flat average",
+        beatFlat == null ? "—" : beatFlat.toFixed(0) + "%",
+        `beat one constant number — the gauge's own mean flow, every day`)}
+      ${tile("Beat a seasonal average",
+        beatClim == null ? "—" : beatClim.toFixed(0) + "%",
+        `beat that calendar day's own average — a harder test, so the number
+         is lower. Squared error; ${beatClimM == null ? "—"
+           : beatClimM.toFixed(0) + "%"} on absolute error, and the two
+         disagree often enough that "beats climatology" is not one number`)}
+      ${tile("Median r", fmt(pct(v.h_r, 50)),
+        `bias ${fmt(pct(v.h_pbias, 50), 0)}% of mean`)}
+    </div>
+    <p class="cap" style="margin-top:14px">Unlike the forecast cards, these
+    numbers <b>do</b> respond to the filter chips below &mdash; they are
+    computed on this page from the gauges currently shown, not pooled
+    server-side over the whole run.</p>
+  </div>`;
+}
+
+function cardRetroMetrics(){
+  const v = retroVals();
+  if (!v.n) return "";
+  const M = [
+    ["KGE′ (Kling 2012)", "h_kge", 2, ""],
+    ["NSE", "h_nse", 2, ""],
+    ["Correlation r", "h_r", 2, ""],
+    ["Bias", "h_pbias", 0, "%"],
+    ["Beats climatology (squared error)", "h_ssclim", 2, ""],
+    ["Beats climatology (absolute error)", "h_ssclim_mae", 2, ""],
+    ["Days scored", "h_n", 0, ""],
+  ];
+  return `<div class="card">
+    <h3>All metrics, all gauges</h3>
+    <table><thead><tr><th>Metric</th><th>Gauges</th>
+      <th>p05</th><th>p25</th><th>Median</th><th>p75</th><th>p95</th>
+    </tr></thead><tbody>
+    ${M.map(([n, k, d, u]) => {
+      const a = v[k] || [];
+      /* A day count is a tally, not a score: it wears thousands separators
+         like the Gauges column beside it, where fmt() would print 9466. */
+      const c = x => k === "h_n"
+        ? (pct(a, x) == null ? "\u2014" : Math.round(pct(a, x)).toLocaleString())
+        : fmt(pct(a, x), d, u);
+      return `<tr><td>${n}</td><td class="num">${a.length.toLocaleString()}</td>
+        <td class="num">${c(5)}</td><td class="num">${c(25)}</td>
+        <td class="num">${c(50)}</td><td class="num">${c(75)}</td>
+        <td class="num">${c(95)}</td></tr>`;
+    }).join("")}
+    </tbody></table>
+    <p class="cap" style="margin-top:12px">Percentiles are across <b>gauges</b>,
+    not across days. Medians rather than means because KGE′, NSE and the
+    skill scores are unbounded below, so a handful of bad gauges would carry any
+    mean. The per-month breakdown each of these has is on the gauge panel; it is
+    not here because colouring or ranking by one month needs twelve values for
+    every gauge, which is a larger download than this page currently makes.</p>
+  </div>`;
+}
+
 function sectFixedTime(){
   return `<div class="sect">
     <h2>1 · Scored at a fixed time: how big was it?</h2>
@@ -3548,12 +3893,23 @@ async function renderOverview(){
       <p class="cap">${(OVW && OVW.why) || "not available"}</p></div>`;
     return;
   }
-  el.innerHTML =
-      sectFixedTime() +
+  el.innerHTML = sumModeCtl() + (sumMode === "retrospective"
+    ? cardRetroHeadline() + cardRetroMetrics()
+    : sectFixedTime() +
         cardScorecard() + cardByLead() + cardSpread() + cardRpss()
         + cardPeakHeight() + cardReliability() + cardRank() +
       sectOnTheEvent() +
-        cardPeakTiming() + cardSeriesDistance();
+        cardPeakTiming() + cardSeriesDistance());
+  el.querySelectorAll("[data-summode]").forEach(b => b.onclick = () => {
+    sumMode = b.dataset.summode;
+    /* Carry the group table with the mode. Leaving it on a forecast metric
+       under a retrospective headline invites the two to be read as one
+       result, and they are scored on different samples over different years. */
+    const want = sumMode === "retrospective" ? "h_kge" : "grid_crpss_retro";
+    const L = LAYERS.find(l => l.k === want && pickable(l));
+    if (L) grpKey = want;
+    renderOverview(); renderSummary();
+  });
   const sl = $("ovwLevel"), sd = $("ovwLead");
   if (sl) sl.onchange = e => { ovwLevel = e.target.value; renderOverview(); };
   if (sd) sd.onchange = e => { ovwLead = e.target.value; renderOverview(); };
@@ -4496,7 +4852,15 @@ function boot(data){
    chip touches those numbers. */
 function afterFilterChange(){
   draw(); renderLegend();
-  if ($("summary").classList.contains("on")) renderSummary();
+  /* renderOverview() too, and only in retrospective mode: that half of the
+     summary is computed on this page from the gauges currently shown, so a
+     chip click changes it. The forecast cards are pooled server-side over
+     the whole run and no filter reaches them, so re-rendering them here
+     would redraw nine cards to no effect. */
+  if ($("summary").classList.contains("on")){
+    if (sumMode === "retrospective") renderOverview();
+    renderSummary();
+  }
 }
 
 $("group").onchange = fillLayers;
@@ -4534,7 +4898,15 @@ $("reset").onclick = () => {
   $("fDiscg").setAttribute("aria-pressed","false");
   $("minev").value = 0; $("minevOut").textContent = "any";
   fit(); renderLegend();
-  if ($("summary").classList.contains("on")) renderSummary();
+  /* renderOverview() too, and only in retrospective mode: that half of the
+     summary is computed on this page from the gauges currently shown, so a
+     chip click changes it. The forecast cards are pooled server-side over
+     the whole run and no filter reaches them, so re-rendering them here
+     would redraw nine cards to no effect. */
+  if ($("summary").classList.contains("on")){
+    if (sumMode === "retrospective") renderOverview();
+    renderSummary();
+  }
 };
 $("zin").onclick = () => { view.s *= 1.5; draw(); scheduleStreams(); };
 $("zout").onclick = () => { view.s /= 1.5; draw(); scheduleStreams(); };
