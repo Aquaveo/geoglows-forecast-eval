@@ -2373,8 +2373,9 @@ function sumModeCtl(){
       </div></div>
     <p class="cap" style="margin:10px 0 0">${sumMode === "retrospective"
       ? `The model driven by <b>reanalysis</b> instead of a forecast &mdash;
-         <b>${hist.label || "a historical run"}</b>, ${hist.date_start} to
-         ${hist.date_end}, ${(hist.gauges || 0).toLocaleString()} gauges. This is
+         <b>${hist.label || "a historical run"}</b>${hist.date_start
+           ? `, ${hist.date_start} to ${hist.date_end}` : ""
+         }, ${(hist.gauges || 0).toLocaleString()} gauges. This is
          the ceiling the forecast works under. It is a different sample over
          different years from the forecast half, so the two sets of numbers are
          not rungs on one ladder.`
@@ -2440,12 +2441,13 @@ function cardRetroHeadline(){
       ${tile("Beat a flat average",
         beatFlat == null ? "—" : beatFlat.toFixed(0) + "%",
         `beat one constant number — the gauge's own mean flow, every day`)}
-      ${tile("Beat a seasonal average",
-        beatClim == null ? "—" : beatClim.toFixed(0) + "%",
+      ${beatClim == null ? "" : tile("Beat a seasonal average",
+        beatClim.toFixed(0) + "%",
         `beat that calendar day's own average — a harder test, so the number
-         is lower. Squared error; ${beatClimM == null ? "—"
-           : beatClimM.toFixed(0) + "%"} on absolute error, and the two
-         disagree often enough that "beats climatology" is not one number`)}
+         is lower. Squared error${beatClimM == null ? ""
+           : `; ${beatClimM.toFixed(0)}% on absolute error, and the two
+              disagree often enough that "beats climatology" is not one
+              number`}`)}
       ${tile("Median r", fmt(pct(v.h_r, 50)),
         `bias ${fmt(pct(v.h_pbias, 50), 0)}% of mean`)}
     </div>
@@ -2473,7 +2475,7 @@ function cardRetroMetrics(){
     <table><thead><tr><th>Metric</th><th>Gauges</th>
       <th>p05</th><th>p25</th><th>Median</th><th>p75</th><th>p95</th>
     </tr></thead><tbody>
-    ${M.map(([n, k, d, u]) => {
+    ${M.filter(([, k]) => (v[k] || []).length).map(([n, k, d, u]) => {
       const a = v[k] || [];
       /* A day count is a tally, not a score: it wears thousands separators
          like the Gauges column beside it, where fmt() would print 9466. */

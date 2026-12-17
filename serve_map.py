@@ -149,6 +149,11 @@ HIST_VERDICTS = ["hs_verdict", "tr_verdict", "fl_verdict", "fl_csi"]
 
 _hist: dict[int, dict] | None = None
 _hist_meta: dict = {}
+# The source columns this run actually turned out to have, which is not
+# necessarily all of HIST_COLS -- see load_hist(). Everything downstream asks
+# this rather than assuming, so a run missing a column loses that one layer
+# instead of the whole page.
+_hist_cols: set[str] = set()
 
 
 def load_hist() -> dict[int, dict]:
@@ -192,7 +197,47 @@ def load_hist() -> dict[int, dict]:
 
     mcols = [f"{c}_m{m:02d}" for c in dict.fromkeys(HIST_MONTHLY.values())
              for m in range(1, 13)]
-    sel = list(dict.fromkeys(list(HIST_COLS.values()) + mcols))
+    want = list(dict.fromkeys(list(HIST_COLS.values()) + mcols))
+
+    # ASK THE RUN WHAT IT HAS BEFORE NAMING A COLUMN. union_by_name reconciles
+    # files that each carry SOME of a column -- one of the 99 VPUs here has no
+    # ss_clim at all and is filled with nulls -- but a column absent from EVERY
+    # file is a BinderException, not a null. This read happens inside
+    # build_payload(), which main() calls BEFORE the server binds, so one
+    # renamed or not-yet-written column in the sibling repo would take the
+    # whole map down: the forecast half included, which needs none of this.
+    # The Retrospective group is supposed to be optional, so it degrades one
+    # column at a time instead. A column that does not arrive is left out of
+    # the payload entirely rather than shipped as 94,409 nulls, and the page's
+    # own hasData() then drops the layers that read it.
+    have = {r[0] for r in con.execute(
+        f"describe select * from read_parquet('{HIST_DIR}/vpu*_metrics.parquet', "
+        "union_by_name=true)").fetchall()}
+    if "fname" not in have:
+        print(f"  {HIST_DIR.name}: metrics carry no fname, so no gid bridge -- "
+              "the Retrospective layers will be absent")
+        return _hist
+    sel = [c for c in want if c in have]
+    gone = [c for c in want if c not in have]
+    if gone:
+        # Named, not counted: which column went missing is the thing a reader
+        # needs to go and look at the other repo with. A whole missing year of
+        # one monthly series collapses to one name, because twelve of
+        # "pbias_pct_m01" is a wall of text saying one thing.
+        miss = []
+        for c in dict.fromkeys(HIST_MONTHLY.values()):
+            ms = [g for g in gone if g.startswith(f"{c}_m")]
+            if len(ms) == 12:
+                miss.append(f"{c}_m01..12")
+                gone = [g for g in gone if g not in ms]
+        print(f"  {HIST_DIR.name}: not in this run, so absent from the map: "
+              f"{', '.join(gone + miss)}")
+    if not any(c in have for c in HIST_COLS.values()):
+        print(f"  {HIST_DIR.name}: none of the metrics columns are present -- "
+              "the Retrospective layers will be absent")
+        return _hist
+    _hist_cols.clear(); _hist_cols.update(sel)
+
     mdf = con.execute(
         f"select b.gid, {', '.join('h.' + c for c in sel)} "
         f"from read_parquet('{HIST_DIR}/vpu*_metrics.parquet', "
@@ -203,19 +248,31 @@ def load_hist() -> dict[int, dict]:
     dfiles = sorted(HIST_DIR.glob("vpu*_decisions.parquet"))
     if dfiles:
         try:
-            ddf = con.execute(
-                f"select b.gid, {', '.join('d.' + c for c in HIST_VERDICTS)} "
-                f"from read_parquet('{HIST_DIR}/vpu*_decisions.parquet', "
-                "union_by_name=true) d join bridge b using (fname)").df()
-            for rec in ddf.to_dict("records"):
-                row = _hist.get(int(rec["gid"]))
-                if row is not None:
-                    row.update(rec)
+            # Same intersection as above. The try/except below would already
+            # stop a missing verdict column from being fatal, but it would
+            # cost every OTHER verdict too; this keeps the ones that are there.
+            dhave = {r[0] for r in con.execute(
+                f"describe select * from read_parquet("
+                f"'{HIST_DIR}/vpu*_decisions.parquet', union_by_name=true)"
+            ).fetchall()}
+            dsel = [c for c in HIST_VERDICTS if c in dhave]
+            if "fname" in dhave and dsel:
+                ddf = con.execute(
+                    f"select b.gid, {', '.join('d.' + c for c in dsel)} "
+                    f"from read_parquet('{HIST_DIR}/vpu*_decisions.parquet', "
+                    "union_by_name=true) d join bridge b using (fname)").df()
+                for rec in ddf.to_dict("records"):
+                    row = _hist.get(int(rec["gid"]))
+                    if row is not None:
+                        row.update(rec)
         except Exception as exc:
             print(f"  {HIST_DIR.name}: decisions skipped: {exc}")
 
     # The run's own account of what it scored, so the page can label the model
-    # rather than assume it. Every run.json carries both.
+    # rather than assume it. A run directory need not carry one: the glob can
+    # come back empty and the parse can fail, and then there is no label and
+    # no window. Both the line below and the page's warnbox drop the clause
+    # rather than print the word None at a reader.
     for rj in sorted(HIST_DIR.glob("vpu*_run.json"))[:1]:
         try:
             j = json.loads(rj.read_text())
@@ -231,9 +288,10 @@ def load_hist() -> dict[int, dict]:
         except Exception:
             pass
     lab = _hist_meta.get("label") or HIST_DIR.name
+    d0, d1 = _hist_meta.get("date_start"), _hist_meta.get("date_end")
+    span = f"{lab}, {d0} to {d1}" if d0 and d1 else lab
     print(f"  retrospective: {len(_hist):,} gauges from {HIST_DIR.name} "
-          f"({lab}, {_hist_meta.get('date_start')} to "
-          f"{_hist_meta.get('date_end')})")
+          f"({span})")
     return _hist
 
 
@@ -425,6 +483,11 @@ def build_payload() -> bytes:
     hist = load_hist()
     if hist:
         for name, src_col in HIST_COLS.items():
+            # Left out entirely when the run did not carry it, rather than
+            # shipped as a column of nulls: an absent key is what tells the
+            # page's hasData() to take those layers out of the picker.
+            if src_col not in _hist_cols:
+                continue
             # h_n is a tally of paired days. r4() keeps FOUR SIGNIFICANT
             # FIGURES, which is right for a score and wrong for a count --
             # 27,759 days would be served as 27,760.
@@ -1664,10 +1727,18 @@ def gauge_detail(gid: int) -> dict:
     if hrow:
         out["hist"] = dict(_hist_meta)
         for name, src_col in HIST_COLS.items():
+            if src_col not in _hist_cols:
+                continue
             v = hrow.get(src_col)
             out[name] = (None if v is None or v != v
                          else (int(v) if name == "h_n" else r4(v)))
         for name, src_col in HIST_MONTHLY.items():
+            # A monthly series is twelve columns and a run can have some of
+            # them and not others; the panel wants all twelve or none, so the
+            # chart is offered only when the whole year arrived.
+            if any(f"{src_col}_m{m:02d}" not in _hist_cols
+                   for m in range(1, 13)):
+                continue
             out[name] = [
                 (lambda v: None if v is None or v != v else r4(v))(
                     hrow.get(f"{src_col}_m{m:02d}"))
